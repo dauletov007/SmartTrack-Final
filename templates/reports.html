@@ -1,0 +1,25 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'reports' %}{% set page_title = 'Reports' %}
+{% block page %}
+<div class="page-head"><div><h1 class="page-title">Performance reports</h1><p class="page-sub">{{'All groups and students.' if user.role=='admin' else 'Groups and students in your courses; reports include only the courses you teach.'}}</p></div></div>
+{% if not groups %}<section class="card">{{ ui.empty('Nothing to report yet', 'Reports become available once you have assigned courses with students.', 'download') }}</section>
+{% else %}
+<div class="grid cols-2">
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ ui.icon('users') }}Group report</h2></div>
+    <form class="form card-body" method="get" action="/academic/reports/download"><input type="hidden" name="scope" value="group">
+      <div class="field"><label for="rg-group">Group<span class="req">*</span></label><select id="rg-group" name="group_id" required><option value="">Select group</option>{% for g in groups %}<option value="{{g.group_id}}">{{g.group_code.split('~')[0]}}{{' (deleted)' if g.deleted}}{% if g.subjects %} — {{g.subjects}}{% endif %}</option>{% endfor %}</select></div>
+      <div class="field"><label for="rg-sem">Semester</label><select id="rg-sem" name="semester"><option value="0">All semesters</option>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if s.id==current}}>{{s.label}}</option>{% endfor %}</select></div>
+      <div class="field"><span class="label">Format</span><div class="radio-row"><label><input type="radio" name="format" value="pdf" checked> PDF</label><label><input type="radio" name="format" value="xlsx"> Excel (.xlsx)</label></div></div>
+      <div class="form-actions left"><button class="btn primary" data-no-loading>{{ ui.icon('download') }}Download group report</button></div>
+    </form></section>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ ui.icon('user') }}Individual student report</h2></div>
+    <form class="form card-body" method="get" action="/academic/reports/download"><input type="hidden" name="scope" value="student">
+      <div class="field"><label for="rs-student">Student<span class="req">*</span></label><select id="rs-student" name="student_id" required {{'disabled' if not students}}><option value="">Select student</option>{% for s in students %}<option value="{{s.id}}">{{s.full_name}}{% if s.group_code %} ({{s.group_code.split('~')[0]}}){% endif %}</option>{% endfor %}</select></div>
+      <div class="field"><label for="rs-sem">Semester</label><select id="rs-sem" name="semester"><option value="0">All semesters</option>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if s.id==current}}>{{s.label}}</option>{% endfor %}</select></div>
+      <div class="field"><span class="label">Format</span><div class="radio-row"><label><input type="radio" name="format" value="pdf" checked> PDF</label><label><input type="radio" name="format" value="xlsx"> Excel (.xlsx)</label></div></div>
+      <div class="form-actions left"><button class="btn primary" data-no-loading {{'disabled' if not students}}>{{ ui.icon('download') }}Download student report</button></div>
+    </form></section>
+</div>
+<p class="hint mt-12">Reports contain grades (earned and maximum points), averages, letter grades, pass/fail and attendance, generated from current data. Files are created on request and not stored.</p>
+{% endif %}
+{% endblock %}

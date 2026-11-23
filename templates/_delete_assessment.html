@@ -1,0 +1,14 @@
+{% import "_ui.html" as ui with context %}
+{# Permanent assessment deletion dialog. Fields are filled by data-set-* on the button that opens it; the server re-checks
+   permission and the grade count (expected_grades) inside one transaction before deleting anything. #}
+<dialog class="modal" id="dlg-delete-assessment" aria-labelledby="dlg-del-title">
+  <form method="post" action="/academic/assessment/delete">{{ ui.csrf_input() }}<input type="hidden" name="assessment_id" value="{{ del_id|default('') }}"><input type="hidden" name="expected_grades" value="{{ del_count|default('') }}"><input type="hidden" name="confirm" value="delete"><input type="hidden" name="next" value="{{ del_next|default(request.url.path ~ ('?' ~ request.url.query if request.url.query else '')) }}">
+    <div class="modal-head"><h2 class="modal-title" id="dlg-del-title">Delete assessment permanently?</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
+    <div class="modal-body">
+      <p>Are you sure you want to permanently delete <strong data-text="del_title">{{ del_title|default('') }}</strong>?</p>
+      <p>This assessment contains <strong data-text="del_count">{{ del_count|default('') }}</strong> student grade(s). Deleting it will permanently remove the assessment, all of those grades and their change history from the database.</p>
+      <p class="strong danger-text">This action cannot be undone.</p>
+    </div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn danger-solid">{{ ui.icon('trash') }}Delete Permanently</button></div>
+  </form>
+</dialog>

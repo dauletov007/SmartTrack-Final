@@ -1,0 +1,58 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
+{% set nav_active = 'child' %}{% set page_title = child.full_name %}
+{% set base = '/academic/parent/%d' % child.id %}
+{% set keep = ('&semester=%d' % semester.id if semester else '') ~ ('&subject=%d' % subject if subject else '') %}
+{% block crumbs %}<a href="/dashboard">Overview</a><span class="sep">/</span><span class="here">{{child.full_name}}</span>{% endblock %}
+{% block page %}
+<div class="page-head">
+  <div class="row" style="gap:14px;align-items:center"><span class="avatar lg">{{ ui.initials(child.full_name) }}</span><div><h1 class="page-title">{{child.full_name}}</h1>
+    <div class="page-meta" style="margin-top:6px"><span class="chip">{{ ui.icon('group') }}Group <strong>{{group.group_code if group else 'none'}}</strong></span><span class="chip">{{ ui.icon('lock') }}Read-only</span></div></div></div>
+</div>
+<form class="filters" method="get" action="/academic/parent">
+  <input type="hidden" name="tab" value="{{tab}}">
+  <div class="field"><label for="f-child">Child</label>
+    <select id="f-child" name="child" class="input" data-autosubmit>{% for k in nav_children %}<option value="{{k.id}}" {{'selected' if k.id==child.id}}>{{k.full_name}}</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-sem">Semester</label>
+    <select id="f-sem" name="semester" class="input" data-autosubmit {{'disabled' if not semesters}}>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if semester and s.id==semester.id}}>{{s.label}}{{' (current)' if s.is_current}}</option>{% else %}<option>No semesters</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-sub">Subject</label>
+    <select id="f-sub" name="subject" class="input" data-autosubmit><option value="0">All subjects</option>{% for sid,code,name in subjects %}<option value="{{sid}}" {{'selected' if subject==sid}}>{{code}} — {{name}}</option>{% endfor %}</select></div>
+  <noscript><button class="btn">Apply</button></noscript>
+</form>
+{{ pf.attendance_warnings(rec, child.full_name) }}
+<nav class="tabs" aria-label="Child sections">
+  <a class="tab {{'active' if tab=='courses'}}" href="{{base}}?tab=courses{{keep}}">{{ ui.icon('book') }}Courses <span class="pill-count">{{rec.courses|length}}</span></a>
+  <a class="tab {{'active' if tab=='grades'}}" href="{{base}}?tab=grades{{keep}}">{{ ui.icon('chart') }}Grades</a>
+  <a class="tab {{'active' if tab=='attendance'}}" href="{{base}}?tab=attendance{{keep}}">{{ ui.icon('check-square') }}Attendance</a>
+  <a class="tab {{'active' if tab=='history'}}" href="{{base}}?tab=history{{keep}}">{{ ui.icon('history') }}Grade history <span class="pill-count">{{revisions|length}}</span></a>
+</nav>
+{% if tab=='courses' %}
+{% if rec.courses %}
+<section class="stats four">
+  <div class="stat"><span class="stat-label">Overall average{% if not rec.final %} (provisional){% endif %}</span><span class="stat-value">{{rec.average|pct}}{% if rec.letter %}<span class="metric-letter">{{rec.letter}}</span>{% endif %}</span></div>
+  <div class="stat"><span class="stat-label">Result</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
+  <div class="stat"><span class="stat-label">Attendance</span><span class="stat-value">{{rec.attendance|pct}}</span></div>
+  <div class="stat"><span class="stat-label">Subjects</span><span class="stat-value">{{rec.subjects}}</span></div>
+</section>
+<section class="card mb-18"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}</section>
+<div class="grid cols-2">{% for cr in rec.courses %}
+  <section class="card"><div class="card-head"><div><h2 class="card-title">{{cr.offering.name}} <span class="code">{{cr.offering.code}}</span></h2><div class="small muted">Teacher: {{cr.offering.teacher_name or '—'}} · {{cr.offering.label}}</div></div><span class="row">{{ pf.course_grade(cr) }} {{ pf.result_badge(cr) }}</span></div>
+    {% if cr.assessments %}<div class="table-wrap"><table class="table fit"><thead><tr><th>Assessment</th><th>Category</th><th class="num">Score</th></tr></thead><tbody>
+      {% for a in cr.assessments %}<tr><td class="strong">{{a.title}}</td><td>{{a.category|category}}{% if a.weight is not none %} · {{a.weight|num}}%{% endif %}</td><td class="num">{{ ui.score(a.score if a.graded else none, a.max_score) }}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}<div class="card-body small muted">No assessments yet.</div>{% endif %}
+  </section>{% endfor %}</div>
+{% else %}<section class="card">{{ ui.empty('No courses for this selection', 'Courses appear once ' ~ child.full_name.split(' ')[0] ~ "'s group has assigned courses.", 'book') }}</section>{% endif %}
+{% elif tab=='grades' %}
+{% if rec.courses %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}</section>{% endif %}
+<section class="card"><div class="card-head"><h2 class="card-title">Assignments and exams</h2></div>{{ pf.grade_table(rec) }}</section>
+{% elif tab=='attendance' %}
+{% if rec.courses %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">Attendance by subject</h2><span class="small muted">Present ÷ (Present + Absent); Excused not counted</span></div>{{ pf.attendance_summary(rec) }}</section>{% endif %}
+<section class="card"><div class="card-head"><h2 class="card-title">Attendance history</h2></div>{{ pf.attendance_table(rec) }}</section>
+{% else %}
+<section class="card">
+  {% if revisions %}<ul class="timeline">{% for r in revisions %}<li><div class="t-head"><span class="strong">{{r.title}}</span><span class="muted small">{{r.name}} · {{r.code}}</span></div>
+    <div class="t-head mt-8"><span class="t-change"><s>{{r.old_score|num}}</s> → {{r.new_score|num}}</span><span class="muted small">/ {{r.max_score|num}}</span></div>
+    <div class="t-meta">{{r.editor_name or '—'}} · {{r.edited_at|dt}} · <a class="textlink" href="/academic/grade/{{r.grade_id}}/history">Details</a></div>{% if r.reason %}<div class="t-reason">{{r.reason}}</div>{% endif %}</li>{% endfor %}</ul>
+  {% else %}{{ ui.empty('No grade changes', 'Corrections made by teachers are listed here.', 'history') }}{% endif %}
+</section>
+{% endif %}
+{% endblock %}

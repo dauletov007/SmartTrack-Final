@@ -1,0 +1,19 @@
+.env
+.session_secret
+__pycache__/
+.pytest_cache/
+*.pyc
+.venv/
+*.zip
+
+# Local secrets and generated files
+.env
+.env.*
+!.env.example
+.session_secret
+*.dump
+*.zip
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/

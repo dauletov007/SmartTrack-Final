@@ -1,0 +1,109 @@
+{# Shared US14–US19 blocks. All numbers come from performance.py records (no calculations in templates). #}
+{% import '_ui.html' as ui %}
+
+{# r = a course result or a student record from performance.py. Pass/Fail only for final grades. #}
+{% macro result_badge(r) -%}
+{%- if r.passed is not none -%}{% if r.passed %}<span class="badge ok">Pass</span>{% else %}<span class="badge bad">Fail</span>{% endif %}
+{%- elif r.average is defined and r.average is not none or r.state == 'provisional' -%}<span class="badge warn">In progress</span>
+{%- elif r.state == 'not_configured' -%}<span class="badge plain muted">Not configured</span>
+{%- else -%}<span class="badge plain muted">No grades</span>{%- endif -%}
+{%- endmacro %}
+
+{# Final grade (points out of 100) or provisional percentage, never mixed up. #}
+{% macro course_grade(r) -%}
+{%- if r.final_grade is not none -%}<span class="score-val" {% if r.low_grade %}style="color:var(--bad)"{% endif %}>{{r.final_grade|num_pts}}</span> <span class="score-max">/ 100</span>
+{%- elif r.provisional is not none -%}<span class="score-val" {% if r.low_grade %}style="color:var(--bad)"{% endif %}>{{r.provisional|pct}}</span> <span class="badge plain muted" title="Percentage of the graded work so far ({{r.graded_weight|num}}% of the course weight)">provisional</span>
+{%- else -%}<span class="muted">N/A</span>{%- endif -%}
+{%- endmacro %}
+
+{% macro state_note(r) -%}
+{%- if r.state == 'provisional' -%}<p class="small muted mt-8">Provisional: {{r.earned|num_pts}} of {{r.graded_weight|num}} weighted points earned so far{% if not r.structure.complete %}; the grading structure is not complete yet ({{r.structure.total_weight|num}}% of 100% defined){% endif %}. Pass/Fail is decided when the final grade is complete.</p>
+{%- elif r.state == 'final' -%}<p class="small muted mt-8">Final grade: sum of score ÷ max × weight over all assessments (Pre-Final 60% + Final Exam 40%).</p>
+{%- elif r.state == 'not_configured' -%}<p class="small muted mt-8">The teacher has not configured the weights of this course yet.</p>{%- endif -%}
+{%- endmacro %}
+
+{# o = a teacher_courses() row #}
+{% macro structure_badge(o) -%}
+{%- if o.structure_complete -%}<span class="badge ok">60% + 40%</span>
+{%- else -%}<span class="badge warn" title="Pre-Final {{o.prefinal_weight|num}}% of 60%; Final Exam {{'set' if o.has_final else 'missing'}}">Pre-Final {{o.prefinal_weight|num}}/60{{'' if o.has_final else ' · no Final'}}</span>{%- endif -%}
+{%- if o.unconfigured %} <span class="badge plain muted">{{o.unconfigured}} need setup</span>{% endif -%}
+{%- endmacro %}
+
+{% macro att_badge(status) -%}
+{{ ui.status({'present':'approved','absent':'rejected','excused':'pending'}.get(status,'none'), {'present':'Present','absent':'Absent','excused':'Excused'}.get(status, status)) }}
+{%- endmacro %}
+
+{% macro filters(action, semesters, sem, subjects, subject, extra={}) -%}
+<form class="filters" method="get" action="{{action}}">
+  {% for k,v in extra.items() %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}
+  <div class="field"><label for="f-sem">Semester</label>
+    <select id="f-sem" name="semester" class="input" data-autosubmit {{'disabled' if not semesters}}>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if sem and s.id==sem.id}}>{{s.label}}{{' (current)' if s.is_current}}</option>{% else %}<option>No semesters</option>{% endfor %}</select></div>
+  <div class="field"><label for="f-sub">Subject</label>
+    <select id="f-sub" name="subject" class="input" data-autosubmit><option value="0">All subjects</option>{% for sid,code,name in subjects %}<option value="{{sid}}" {{'selected' if subject==sid}}>{{code}} — {{name}}</option>{% endfor %}</select></div>
+  <noscript><button class="btn">Apply</button></noscript>
+</form>
+{%- endmacro %}
+
+{% macro grade_warnings(rec) -%}
+{% if rec.grade_alerts %}<div class="warn-list" role="alert" aria-label="Low performance warnings">
+  {% for cr in rec.grade_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>Low performance warning: {{cr.offering.name}} ({{cr.offering.code}})</strong>
+    <span class="warn-meta">{{'Your final grade' if cr.state=='final' else 'Your current (provisional) result'}} in this subject is below 60%. Review recent assessments and talk to {{cr.offering.teacher_name or 'your teacher'}}.</span></div>
+    <span class="warn-value">{{cr.average|pct}}</span></div>{% endfor %}
+</div>{% endif %}
+{%- endmacro %}
+
+{% macro attendance_warnings(rec, child_name) -%}
+{% if rec.attendance_alerts %}<div class="warn-list" role="alert" aria-label="Attendance warnings">
+  {% for cr in rec.attendance_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>Attendance warning: {{child_name}} — {{cr.offering.name}} ({{cr.offering.code}})</strong>
+    <span class="warn-meta">Attendance in this subject is below 80% ({{cr.att.present}} present, {{cr.att.absent}} absent{% if cr.att.excused %}, {{cr.att.excused}} excused not counted{% endif %}).</span></div>
+    <span class="warn-value">{{cr.attendance|pct}}</span></div>{% endfor %}
+</div>{% endif %}
+{%- endmacro %}
+
+{% macro subject_summary(rec, link_prefix=None) -%}
+<div class="table-wrap"><table class="table" id="subject-summary"><thead><tr><th>Subject</th><th>Teacher</th><th class="num">Graded</th><th class="num">Course grade</th><th class="center">Letter</th><th>Result</th><th class="num">Attendance</th></tr></thead><tbody>
+{% for cr in rec.courses %}<tr>
+  <td><span class="strong">{{cr.offering.name}}</span> <span class="code">{{cr.offering.code}}</span><span class="sub">{{cr.offering.label}} · {{cr.offering.group_code_snapshot}}</span></td>
+  <td>{{cr.offering.teacher_name or '—'}}</td>
+  <td class="num">{{cr.graded}} / {{cr.total}}</td>
+  <td class="num">{{ course_grade(cr) }}</td>
+  <td class="center"><span class="strong">{{cr.letter or '—'}}</span></td>
+  <td>{{ result_badge(cr) }}</td>
+  <td class="num">{% if cr.attendance is not none %}<span {% if cr.low_attendance %}style="color:var(--bad);font-weight:650"{% endif %}>{{cr.attendance|pct}}</span>{% else %}<span class="muted">N/A</span>{% endif %}</td></tr>
+{% endfor %}</tbody>
+{% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" colspan="3" style="padding-left:18px">Overall{% if not rec.final %} <span class="small muted">(provisional)</span>{% endif %}</td><td class="num strong">{{rec.average|pct}}</td><td class="center strong">{{rec.letter or '—'}}</td><td>{{ result_badge(rec) }}</td><td class="num strong">{{rec.attendance|pct}}</td></tr></tfoot>{% endif %}
+</table></div>
+{%- endmacro %}
+
+{% macro grade_table(rec, history=True) -%}
+{% set rows = [] %}{% for cr in rec.courses %}{% for a in cr.assessments %}{% set _ = rows.append((cr, a)) %}{% endfor %}{% endfor %}
+{% if rows %}<div class="table-wrap"><table class="table" id="grade-table"><thead><tr><th>Subject</th><th>Assessment</th><th>Category</th><th>Date</th><th class="num">Earned</th><th class="num">Max</th><th class="num">Percent</th><th class="num">Weight</th><th class="num">Contribution</th>{% if history %}<th class="num"><span class="sr-only">History</span></th>{% endif %}</tr></thead><tbody>
+{% for cr, a in rows %}<tr>
+  <td>{{cr.offering.name}} <span class="code">{{cr.offering.code}}</span></td><td class="strong">{{a.title}}</td><td>{{a.category|category}}</td>
+  <td class="small muted nowrap">{{a.date.strftime('%d %b %Y') if a.date else '—'}}</td>
+  <td class="num">{% if a.graded %}<span class="score-val">{{a.score|num}}</span>{% else %}<span class="badge plain muted">Not graded</span>{% endif %}</td>
+  <td class="num score-max">{{a.max_score|num}}</td><td class="num">{{a.pct|pct if a.graded else '—'}}</td>
+  <td class="num">{{ (a.weight|num ~ '%') if a.counted else 'not counted' }}</td><td class="num">{{ a.contribution|num_pts if a.graded and a.counted else '—' }}</td>
+  {% if history %}<td class="num">{% if a.grade_id and a.revisions %}<a class="btn ghost sm icon-only" href="/academic/grade/{{a.grade_id}}/history" title="Grade history" aria-label="History of {{a.title}}">{{ ui.icon('history') }}</a>{% endif %}</td>{% endif %}</tr>
+{% endfor %}</tbody></table></div>
+{% else %}{{ ui.empty('No assessments yet', 'Pre-Final assessments and the Final Exam for this period will appear here.', 'chart') }}{% endif %}
+{%- endmacro %}
+
+{% macro attendance_summary(rec) -%}
+<div class="table-wrap"><table class="table" id="attendance-summary"><thead><tr><th>Subject</th><th class="num">Present</th><th class="num">Absent</th><th class="num">Excused</th><th class="num">Attendance</th><th>Status</th></tr></thead><tbody>
+{% for cr in rec.courses %}<tr><td><span class="strong">{{cr.offering.name}}</span> <span class="code">{{cr.offering.code}}</span></td>
+  <td class="num">{{cr.att.present}}</td><td class="num">{{cr.att.absent}}</td><td class="num">{{cr.att.excused}}</td>
+  <td class="num strong">{{cr.attendance|pct}}</td>
+  <td>{% if cr.attendance is none %}<span class="badge plain muted">No lessons counted</span>{% elif cr.low_attendance %}<span class="badge bad">Below 80%</span>{% else %}<span class="badge ok">OK</span>{% endif %}</td></tr>
+{% endfor %}</tbody>
+{% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" style="padding-left:18px">Overall</td><td class="num strong">{{rec.att.present}}</td><td class="num strong">{{rec.att.absent}}</td><td class="num strong">{{rec.att.excused}}</td><td class="num strong">{{rec.attendance|pct}}</td><td></td></tr></tfoot>{% endif %}
+</table></div>
+{%- endmacro %}
+
+{% macro attendance_table(rec) -%}
+{% set rows = [] %}{% for cr in rec.courses %}{% for l in cr.lessons %}{% set _ = rows.append((cr, l)) %}{% endfor %}{% endfor %}
+{% if rows %}<div class="table-wrap"><table class="table" id="attendance-table"><thead><tr><th>Lesson date</th><th>Subject</th><th class="num">Lesson</th><th>Status</th></tr></thead><tbody>
+{% for cr, l in rows|sort(attribute='1.lesson_date', reverse=True) %}<tr><td class="nowrap">{{l.lesson_date.strftime('%a %d %b %Y')}}</td><td>{{cr.offering.name}} <span class="code">{{cr.offering.code}}</span></td><td class="num">{{l.lesson_no}}</td><td>{{ att_badge(l.status) }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}{{ ui.empty('No attendance recorded', 'Lessons appear here once a teacher records attendance.', 'check-square') }}{% endif %}
+{%- endmacro %}

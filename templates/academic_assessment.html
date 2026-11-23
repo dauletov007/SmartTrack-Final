@@ -1,0 +1,31 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'assessments' if user.role=='admin' else 'courses' %}{% set page_title = a.title %}
+{% block crumbs %}{% if user.role=='admin' %}<a href="/academic/assessments">Assessments</a>{% else %}<a href="/academic">My Courses</a><span class="sep">/</span><a href="/academic/offering/{{a.offering_id}}">{{a.code}} · {{a.group_code_snapshot}}</a>{% endif %}<span class="sep">/</span><span class="here">{{a.title}}</span>{% endblock %}
+{% block page %}
+<div class="page-head">
+  <div><h1 class="page-title">{{a.title}}</h1>
+    <div class="page-meta"><span class="chip">{{ ui.icon('book') }}{{a.name}} <span class="code">{{a.code}}</span></span><span class="chip">{{ ui.icon('users') }}{{a.group_code_snapshot}}</span><span class="chip">{{ ui.icon('calendar') }}{{a.label}}</span><span class="chip">{{ ui.icon('teacher') }}{{a.teacher_name or 'No teacher'}}</span></div></div>
+  <div class="page-actions"><a class="btn" href="/academic/offering/{{a.offering_id}}?tab={{'final' if a.category=='final' else 'prefinal'}}">Open course</a>
+    {% if can_delete %}<button class="btn danger" type="button" data-open="dlg-delete-assessment">{{ ui.icon('trash') }}Delete</button>{% endif %}</div>
+</div>
+<div class="grid main-side">
+  <section class="card"><div class="card-head"><h2 class="card-title">Grades <span class="count">{{grades|length}}</span></h2></div>
+    {% if grades %}<div class="table-wrap"><table class="table"><thead><tr><th>Student</th><th class="num">Score</th><th class="num">Percent</th><th class="num">Contribution</th><th>Last change</th></tr></thead><tbody>
+    {% for g in grades %}<tr><td><span class="strong">{{g.student_name}}</span><span class="sub">{{g.email}}</span></td><td class="num">{{ ui.score(g.score, a.max_score) }}</td><td class="num">{{g.pct|pct}}</td>
+      <td class="num">{{ (g.contribution|num_pts ~ ' / ' ~ a.weight|num) if g.contribution is not none else 'not counted' }}</td>
+      <td class="small muted">{{g.updated_at|dt}}{% if g.revisions %} · <a class="textlink" href="/academic/grade/{{g.id}}/history">edited {{g.revisions}}×</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+    {% else %}{{ ui.empty('No grades entered yet', '', 'table') }}{% endif %}</section>
+  <div>
+  <section class="card"><div class="card-head"><h2 class="card-title">Details</h2></div><div class="card-body"><dl class="kv">
+    <dt>Category</dt><dd>{{a.category|category}}</dd><dt>Weight</dt><dd>{{ (a.weight|num ~ '%' ~ (' (fixed)' if a.category=='final' else '')) if a.weight is not none else 'not configured' }}</dd>
+    <dt>Maximum score</dt><dd>{{a.max_score|num}}</dd><dt>Grades</dt><dd>{{impact.grades}} ({{impact.grade_revisions}} grade revisions)</dd>
+    <dt>Created</dt><dd>{{a.created_at|dt}}{% if creator %} · {{creator.full_name}}{% endif %}</dd>
+    {% if a.updated_at %}<dt>Last updated</dt><dd>{{a.updated_at|dt}}</dd>{% endif %}
+    {% if a.description %}<dt>Description</dt><dd class="pre-line" style="font-weight:400">{{a.description}}</dd>{% endif %}</dl></div></section>
+  <section class="card mt-18"><div class="card-head"><h2 class="card-title">Edit history <span class="count">{{edits|length}}</span></h2></div>
+    {% if edits %}<ul class="list">{% for e in edits %}<li><span class="dot-icon">{{ ui.icon('edit') }}</span><div class="grow"><div class="title">{{e.editor_name or 'Deleted user'}}</div><div class="desc">{{e.changes}}</div></div><span class="meta">{{e.edited_at|dt}}</span></li>{% endfor %}</ul>
+    {% else %}<div class="card-body small muted">No changes since it was created.</div>{% endif %}</section>
+  </div>
+</div>
+{% endblock %}
+{% block dialogs %}{% if can_delete %}{% set del_id = a.id %}{% set del_count = impact.grades %}{% set del_title = a.title %}{% set del_next = '/academic/assessments' if user.role=='admin' else '/academic/offering/%d?tab=%s' % (a.offering_id, 'final' if a.category=='final' else 'prefinal') %}{% include '_delete_assessment.html' %}{% endif %}{% endblock %}

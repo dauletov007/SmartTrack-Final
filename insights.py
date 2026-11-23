@@ -1,0 +1,312 @@
+"""SmartTrack US13–US21 routes: attendance, student attendance, reports, class comparison, parent child selector.
+
+All checks are server-side and reuse the existing session, CSRF and role helpers passed in by app.py.
+Every number is computed by performance.py so student, parent, teacher and admin views always agree.
+"""
+import re
+from datetime import date, datetime
+from typing import List
+
+from fastapi import Form, HTTPException, Query, Request
+from fastapi.responses import Response
+
+import performance as perf
+from academic import OFFERING_SQL, FormError, writable_reason
+from charts import bar_chart, line_chart
+
+STATUS_LABELS = {'present': 'Present', 'absent': 'Absent', 'excused': 'Excused'}
+
+
+def install_insights(app, db, view, require, guard, now, audit, go):
+    def notice(req, text):
+        req.session['academic_notice'] = text
+
+    def parse_date(text):
+        try:
+            return date.fromisoformat((text or '').strip())
+        except ValueError:
+            return None
+
+    def roster(c, group_id):
+        if not group_id:
+            return []
+        return c.execute('''SELECT u.id, u.full_name, u.email FROM group_memberships m JOIN users u ON u.id=m.student_id
+            WHERE m.group_id=%s AND m.until_at IS NULL AND u.role='student' AND NOT u.blocked
+            ORDER BY u.full_name, u.id''', (group_id,)).fetchall()
+
+    # ------------------------------------------------------------------ US13: record / edit attendance
+    @app.post('/academic/attendance')
+    async def save_attendance(req: Request, offering_id: int = Form(...), lesson_date: str = Form(''), lesson_no: int = Form(1),
+                              topic: str = Form(''), student_id: List[int] = Form([]), status: List[str] = Form([]),
+                              csrf_token: str = Form(...)):
+        guard(req, csrf_token)
+        u = require(req, 'teacher')
+        if not status:
+            # The browser form sends one radio group per student: status-<student id>.
+            form = await req.form()
+            status = [str(form.get('status-%d' % sid, '')) for sid in student_id]
+        back = '/academic/offering/%d?tab=attendance' % offering_id
+        d = parse_date(lesson_date)
+        if d:
+            back += '&date=%s&lesson=%d' % (d.isoformat(), lesson_no)
+        with db() as c:
+            o = c.execute(OFFERING_SQL + ' FOR UPDATE OF o', (offering_id,)).fetchone()
+            if not o:
+                raise HTTPException(404, 'Course not found')
+            if o['teacher_id'] != u['id']:
+                raise HTTPException(403, 'Only the teacher currently assigned to this course can record attendance.')
+            reason = writable_reason(o)
+            if reason:
+                raise FormError(409, reason.replace('Grades are', 'Attendance is'), back)
+            if not d:
+                raise FormError(400, 'Choose a valid lesson date.', back)
+            if not o['start_date'] <= d <= o['end_date']:
+                raise FormError(400, 'The lesson date must be within the semester (%s – %s).' % (o['start_date'], o['end_date']), back)
+            if d > date.today():
+                raise FormError(400, 'Attendance cannot be recorded for a future date.', back)
+            if not 1 <= lesson_no <= 8:
+                raise FormError(400, 'Lesson number must be between 1 and 8.', back)
+            if len(topic) > 200:
+                raise FormError(400, 'Topic must be at most 200 characters.', back)
+            if not student_id or len(student_id) != len(status):
+                raise FormError(400, 'Choose Present, Absent or Excused for every student.', back)
+            if len(set(student_id)) != len(student_id):
+                raise FormError(400, 'Each student can appear only once.', back)
+            if any(s not in perf.ATTENDANCE_STATUSES for s in status):
+                raise FormError(400, 'Only Present, Absent or Excused are allowed — choose one for every student.', back)
+            on_roster = {s['id'] for s in roster(c, o['group_id'])}
+            if any(sid not in on_roster for sid in student_id):
+                raise HTTPException(403, 'Student is not on this course roster.')
+            t = now()
+            # One lesson = (course offering, date, lesson number); saving again updates it instead of duplicating it.
+            ss = c.execute('''INSERT INTO attendance_sessions(offering_id, lesson_date, lesson_no, topic, created_by, created_at, updated_by, updated_at)
+                VALUES (%s,%s,%s,%s,%s,%s,%s,%s)
+                ON CONFLICT (offering_id, lesson_date, lesson_no) DO UPDATE SET topic=EXCLUDED.topic,
+                    updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at
+                RETURNING id, (xmax = 0) inserted''', (offering_id, d, lesson_no, topic.strip(), u['id'], t, u['id'], t)).fetchone()
+            changed = created = 0
+            for sid, st in zip(student_id, status):
+                rec = c.execute('SELECT id, status FROM attendance_records WHERE session_id=%s AND student_id=%s FOR UPDATE',
+                                (ss['id'], sid)).fetchone()
+                if not rec:
+                    c.execute('''INSERT INTO attendance_records(session_id, student_id, status, recorded_by, recorded_at, updated_by, updated_at)
+                        VALUES (%s,%s,%s,%s,%s,%s,%s)''', (ss['id'], sid, st, u['id'], t, u['id'], t))
+                    created += 1
+                elif rec['status'] != st:
+                    c.execute('UPDATE attendance_records SET status=%s, version=version+1, updated_by=%s, updated_at=%s WHERE id=%s',
+                              (st, u['id'], t, rec['id']))
+                    c.execute('INSERT INTO attendance_revisions(record_id, old_status, new_status, editor_id, edited_at) VALUES (%s,%s,%s,%s,%s)',
+                              (rec['id'], rec['status'], st, u['id'], t))
+                    changed += 1
+            counts = perf.count_statuses(status)
+            audit(c, u['id'], 'attendance.saved' if ss['inserted'] else 'attendance.edited', ss['id'],
+                  '%s %s %s #%d: %d present, %d absent, %d excused' % (o['subject_code'], o['group_code_snapshot'], d, lesson_no,
+                                                                         counts['present'], counts['absent'], counts['excused']))
+        if ss['inserted']:
+            msg = 'Attendance saved for %s (lesson %d): %d student(s).' % (d.isoformat(), lesson_no, created)
+        else:
+            msg = 'Attendance for %s (lesson %d) updated: %d change(s).' % (d.isoformat(), lesson_no, changed + created)
+        notice(req, msg)
+        return go(back)
+
+    @app.get('/academic/teacher/attendance')
+    def teacher_attendance(req: Request):
+        u = require(req, 'teacher')
+        with db() as c:
+            courses = c.execute('''SELECT o.id, o.status, sub.code, sub.name, s.label, s.status semester_status, o.group_code_snapshot,
+                (SELECT COUNT(*) FROM group_memberships m WHERE m.group_id=o.group_id AND m.until_at IS NULL) students,
+                (SELECT COUNT(*) FROM attendance_sessions ss WHERE ss.offering_id=o.id) lessons,
+                (SELECT MAX(ss.lesson_date) FROM attendance_sessions ss WHERE ss.offering_id=o.id) last_lesson,
+                (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
+                   WHERE ss.offering_id=o.id AND r.status='present') present,
+                (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
+                   WHERE ss.offering_id=o.id AND r.status='absent') absent
+                FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id JOIN semesters s ON s.id=o.semester_id
+                WHERE o.teacher_id=%s ORDER BY (o.status='active' AND s.status='active') DESC, s.start_date DESC, sub.code''',
+                                (u['id'],)).fetchall()
+        rows = [dict(r, attendance=perf.attendance_pct(r['present'], r['absent']),
+                     open=(r['status'] == 'active' and r['semester_status'] == 'active')) for r in courses]
+        return view(req, 'teacher_attendance', heading='Attendance', rows=rows, today=date.today().isoformat())
+
+    # ------------------------------------------------------------------ US14 / US15 / US16: student views
+    def student_filters(c, sid, semester, subject):
+        semesters = perf.student_semesters(c, sid)
+        sem = perf.pick_semester(c, semesters, semester)
+        offerings = perf.student_offerings(c, sid, sem['id'] if sem else None) if sem else []
+        subjects = sorted({(o['subject_id'], o['code'], o['name']) for o in offerings}, key=lambda x: x[1])
+        subject = subject if any(s[0] == subject for s in subjects) else 0
+        chosen = [o for o in offerings if not subject or o['subject_id'] == subject]
+        return semesters, sem, subjects, subject, perf.build_record(c, sid, chosen)
+
+    @app.get('/academic/my-attendance')
+    def my_attendance(req: Request, semester: int = 0, subject: int = 0):
+        u = require(req, 'student')
+        with db() as c:
+            semesters, sem, subjects, subject, rec = student_filters(c, u['id'], semester, subject)
+        return view(req, 'student_attendance', heading='Attendance', semesters=semesters, sem=sem, subjects=subjects,
+                    subject=subject, rec=rec, status_labels=STATUS_LABELS)
+
+    # Grades (US14): detailed grades with filters and per-subject summary (same URL as before).
+    @app.get('/academic/my-grade-history')
+    def my_grades(req: Request, semester: int = 0, subject: int = 0):
+        u = require(req, 'student')
+        with db() as c:
+            semesters, sem, subjects, subject, rec = student_filters(c, u['id'], semester, subject)
+        return view(req, 'academic_mygrades', heading='Grades', semesters=semesters, sem=sem, subjects=subjects,
+                    subject=subject, rec=rec, policy=policy_text())
+
+    # ------------------------------------------------------------------ US19: parent child selector
+    @app.get('/academic/parent')
+    def parent_select(req: Request, child: int = 0, tab: str = 'courses', semester: int = 0, subject: int = 0):
+        parent = require(req, 'parent')
+        with db() as c:
+            kids = c.execute('''SELECT u.id FROM parent_links l JOIN users u ON u.id=l.student_id
+                WHERE l.parent_id=%s AND u.role='student' ORDER BY u.full_name''', (parent['id'],)).fetchall()
+        ids = [k['id'] for k in kids]
+        if not ids:
+            return view(req, 'message', heading='No linked child',
+                        message='Ask your student to create an invitation code in SmartTrack. Linked children appear here.',
+                        next_url='/dashboard')
+        target = child if child in ids else ids[0]
+        params = 'tab=%s' % (tab if tab in ('courses', 'grades', 'attendance', 'history') else 'courses')
+        if semester:
+            params += '&semester=%d' % semester
+        if subject:
+            params += '&subject=%d' % subject
+        return go('/academic/parent/%d?%s' % (target, params))
+
+    # ------------------------------------------------------------------ US20: reports
+    def allowed_groups(c, u):
+        if u['role'] == 'admin':
+            return c.execute('''SELECT g.id group_id, g.group_code, g.deleted_at IS NOT NULL deleted FROM academic_groups g
+                WHERE EXISTS (SELECT 1 FROM course_offerings o WHERE o.group_id=g.id) OR g.deleted_at IS NULL
+                ORDER BY g.deleted_at IS NOT NULL, g.group_code''').fetchall()
+        return [dict(r, group_code=r['group_code']) for r in perf.teacher_groups(c, u['id'])]
+
+    def allowed_students(c, u, groups):
+        if u['role'] == 'admin':
+            return c.execute('''SELECT u.id, u.full_name, u.email,
+                (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
+                   WHERE m.student_id=u.id AND m.until_at IS NULL) group_code
+                FROM users u WHERE u.role='student' ORDER BY u.full_name''').fetchall()
+        seen, out = set(), []
+        for g in groups:
+            offs = perf.group_offerings(c, g['group_id'], None, u['id'])
+            for s in perf.group_students(c, g['group_id'], [o['id'] for o in offs]):
+                if s['id'] not in seen:
+                    seen.add(s['id'])
+                    out.append(dict(s, group_code=g['group_code']))
+        return sorted(out, key=lambda s: s['full_name'])
+
+    def report_semesters(c, u):
+        if u['role'] == 'admin':
+            return c.execute('SELECT * FROM semesters ORDER BY start_date DESC, id DESC').fetchall()
+        return c.execute('''SELECT DISTINCT s.* FROM semesters s JOIN course_offerings o ON o.semester_id=s.id
+            WHERE o.teacher_id=%s ORDER BY s.start_date DESC, s.id DESC''', (u['id'],)).fetchall()
+
+    def staff(req):
+        u = require(req)
+        if u['role'] not in ('teacher', 'admin'):
+            raise HTTPException(403, 'Not permitted')
+        return u
+
+    @app.get('/academic/reports')
+    def reports_page(req: Request):
+        u = staff(req)
+        with db() as c:
+            groups = allowed_groups(c, u)
+            students = allowed_students(c, u, groups)
+            semesters = report_semesters(c, u)
+            cur = perf.current_semester(c)
+        return view(req, 'reports', heading='Reports', groups=groups, students=students, semesters=semesters,
+                    current=cur['id'] if cur and any(s['id'] == cur['id'] for s in semesters) else 0)
+
+    @app.get('/academic/reports/download')
+    def report_download(req: Request, scope: str = 'group', group_id: int = 0, student_id: int = 0, semester: int = 0,
+                        format: str = 'pdf'):
+        u = staff(req)
+        if scope not in ('group', 'student') or format not in ('pdf', 'xlsx'):
+            raise HTTPException(400, 'Choose a report type and a format (PDF or Excel).')
+        teacher_id = u['id'] if u['role'] == 'teacher' else None
+        with db() as c:
+            sem = c.execute('SELECT * FROM semesters WHERE id=%s', (semester,)).fetchone() if semester else None
+            if semester and not sem:
+                raise HTTPException(404, 'Semester not found')
+            sem_id = sem['id'] if sem else None
+            if scope == 'group':
+                if not any(g['group_id'] == group_id for g in allowed_groups(c, u)):
+                    raise HTTPException(403, 'You can only generate reports for groups you are assigned to.')
+                g = c.execute('SELECT id, group_code, deleted_at FROM academic_groups WHERE id=%s', (group_id,)).fetchone()
+                offerings = perf.group_offerings(c, group_id, sem_id, teacher_id)
+                code = (offerings[0]['group_code_snapshot'] if offerings else g['group_code'].split('~')[0])
+                summary = perf.group_summary(c, group_id, offerings)
+                entries = summary['records']
+                name, title = code, 'Group performance report — %s' % code
+            else:
+                st = c.execute("SELECT id, full_name, email FROM users WHERE id=%s AND role='student'", (student_id,)).fetchone()
+                if not st:
+                    raise HTTPException(404, 'Student not found')
+                if teacher_id and not any(s['id'] == student_id for s in allowed_students(c, u, allowed_groups(c, u))):
+                    raise HTTPException(403, 'You can only generate reports for students in your groups.')
+                rec = perf.student_record(c, student_id, sem_id, 0, teacher_id)
+                summary, entries = None, [(st, rec)]
+                name, title = st['full_name'], 'Student performance report — %s' % st['full_name']
+            audit(c, u['id'], 'report.generated', group_id if scope == 'group' else student_id,
+                  '%s %s report (%s, %s)' % (scope, format.upper(), name, sem['label'] if sem else 'all semesters'))
+        report = {'title': title, 'kind': scope, 'subject': name, 'semester': sem['label'] if sem else 'All semesters',
+                  'generated': datetime.now(), 'entries': entries, 'group_summary': summary,
+                  'scope': ('Courses taught by %s' % u['full_name']) if teacher_id else 'All courses (administrator)'}
+        import reports  # imported lazily so the rest of the app runs even before report dependencies are installed
+        data = reports.build_pdf(report) if format == 'pdf' else reports.build_xlsx(report)
+        fname = re.sub(r'[^A-Za-z0-9._-]+', '-', 'smarttrack-%s-%s-%s' % (scope, name, report['semester'])).strip('-')[:80]
+        media = 'application/pdf' if format == 'pdf' else 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        return Response(data, media_type=media, headers={
+            'Content-Disposition': 'attachment; filename="%s.%s"' % (fname or 'report', format),
+            'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+    # ------------------------------------------------------------------ US21: compare groups
+    @app.get('/academic/teacher/compare')
+    def compare(req: Request, semester: int = 0, group: List[int] = Query([])):
+        u = require(req, 'teacher')
+        with db() as c:
+            semesters = c.execute('''SELECT DISTINCT s.* FROM semesters s JOIN course_offerings o ON o.semester_id=s.id
+                WHERE o.teacher_id=%s ORDER BY s.start_date DESC, s.id DESC''', (u['id'],)).fetchall()
+            sem = perf.pick_semester(c, semesters, semester)
+            groups = perf.teacher_groups(c, u['id'], sem['id']) if sem else []
+            allowed = {g['group_id'] for g in groups}
+            if any(gid not in allowed for gid in group):
+                raise HTTPException(403, 'You can only compare groups you are assigned to.')
+            selected = [g for g in groups if g['group_id'] in set(group)]
+            rows = []
+            if len(selected) >= 2:
+                for g in selected:
+                    offs = perf.group_offerings(c, g['group_id'], sem['id'], u['id'])
+                    s = perf.group_summary(c, g['group_id'], offs)
+                    rows.append({'group': g, 'offerings': offs, 'students': len(s['students']), 'average': s['average'],
+                                 'attendance': s['attendance'], 'att': s['att'], 'course_averages': s['course_averages']})
+        charts = {}
+        if rows:
+            charts['grades'] = bar_chart([(r['group']['group_code'], r['average']) for r in rows], 'Average grade by group')
+            charts['attendance'] = bar_chart([(r['group']['group_code'], r['attendance']) for r in rows],
+                                             'Attendance by group', threshold=perf.LOW_ATTENDANCE_THRESHOLD)
+        return view(req, 'teacher_compare', heading='Class comparison', semesters=semesters, sem=sem, groups=groups,
+                    selected=[g['group_id'] for g in selected], rows=rows, charts=charts,
+                    too_few=len(group) == 1 or (bool(group) and len(selected) < 2))
+
+
+def policy_text():
+    return ('Course grade = Pre-Final (60%) + Final Exam (40%); each assessment contributes score ÷ max × weight. '
+            'Until every assessment is graded, the percentage of graded work is shown as provisional (ungraded work is never '
+            'counted as zero). Pass at 50% or more. Letters: A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50, F < 50. '
+            'Low-performance warning below 60%.')
+
+
+def dashboard_charts(rec):
+    """Bar chart of subject averages and line chart of results over time for one student record."""
+    bars = bar_chart([(cr['offering']['code'], cr['average']) for cr in rec['courses']], 'Average grade by subject',
+                     threshold=perf.LOW_GRADE_THRESHOLD)
+    labels = [(t['date'].strftime('%d %b') if t['date'] else '—') for t in rec['trend']]
+    line = line_chart(labels, [('Assessment result', [t['pct'] for t in rec['trend']]),
+                               ('Running average', [t['running'] for t in rec['trend']])],
+                      'Results over time') if rec['trend'] else ''
+    return bars, line

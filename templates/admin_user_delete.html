@@ -1,0 +1,24 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'users' %}{% set page_title = 'Delete user' %}
+{% block crumbs %}<a href="/admin/users">Users</a><span class="sep">/</span><span class="here">Delete {{target.full_name}}</span>{% endblock %}
+{% block page %}
+<section class="card confirm-card" role="dialog" aria-labelledby="del-user-title">
+  <div class="modal-head"><h1 class="modal-title" id="del-user-title">Are you sure you want to permanently delete this user?</h1></div>
+  <div class="modal-body">
+    <dl class="modal-summary"><dt>Name</dt><dd>{{target.full_name}}</dd><dt>Email</dt><dd>{{target.email}}</dd><dt>User ID</dt><dd>{{target.id}}</dd><dt>Role</dt><dd>{{target.role|capitalize}}</dd></dl>
+    {% if plan.blockers %}
+    <div class="banner" role="alert">{{ ui.icon('alert') }}<span><strong>This user cannot be deleted.</strong> {{ plan.blockers|join(' ') }}</span></div>
+    {% else %}
+    <h2 class="card-title mt-18">Permanently deleted with the account</h2>
+    {% if plan.owned_rows %}<ul class="list">{% for label, n in plan.owned_rows %}<li><div class="grow"><div class="title">{{label}}</div></div><span class="meta strong">{{n}}</span></li>{% endfor %}</ul>
+    {% else %}<p class="small muted">Only the account itself.</p>{% endif %}
+    {% if plan.detach_rows %}<h2 class="card-title mt-18">Kept, with the reference to this user removed</h2>
+    <ul class="list">{% for label, n in plan.detach_rows %}<li><div class="grow"><div class="title">{{label}}</div></div><span class="meta strong">{{n}}</span></li>{% endfor %}</ul>{% endif %}
+    <p class="mt-18">The user will be signed out everywhere and will no longer be able to log in. Courses, other students' grades and attendance are not deleted.</p>
+    <p class="strong danger-text">This action cannot be undone.</p>
+    {% endif %}
+  </div>
+  <div class="modal-foot"><a class="btn" href="/admin/users">Cancel</a>
+    {% if not plan.blockers %}<form method="post" action="/admin/users/delete">{{ ui.csrf_input() }}<input type="hidden" name="target_id" value="{{target.id}}"><input type="hidden" name="fingerprint" value="{{plan.fingerprint}}"><input type="hidden" name="confirm" value="delete"><button class="btn danger-solid">{{ ui.icon('trash') }}Delete Permanently</button></form>{% endif %}</div>
+</section>
+{% endblock %}

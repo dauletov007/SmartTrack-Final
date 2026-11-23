@@ -1,0 +1,23 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
+{% set nav_active = 'grades' %}{% set page_title = 'Grades' %}
+{% block page %}
+<div class="page-head"><div><h1 class="page-title">Grades</h1><p class="page-sub">{{ sem.label if sem else 'No semester yet' }}{% if subject %} · filtered by subject{% endif %}</p></div>
+  <div class="page-actions"><a class="btn" href="/dashboard">{{ ui.icon('chart') }}Performance dashboard</a></div></div>
+{{ pf.filters('/academic/my-grade-history', semesters, sem, subjects, subject) }}
+{% if not rec.courses %}
+<section class="card">{{ ui.empty('No grades for this selection', 'Grades appear when your teachers record results.' if semesters else 'You are not enrolled in any course yet.', 'chart') }}</section>
+{% else %}
+{{ pf.grade_warnings(rec) }}
+<section class="stats four">
+  <div class="stat"><span class="stat-label">{{ ui.icon('chart') }}Average{% if not rec.final %} (provisional){% endif %}</span><span class="stat-value">{{rec.average|pct}}<span class="metric-letter">{{rec.letter or ''}}</span></span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('check') }}Result</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('book') }}Subjects</span><span class="stat-value">{{rec.subjects}}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('clipboard') }}Graded assessments</span><span class="stat-value">{{ rec.courses|sum(attribute='graded') }}</span></div>
+</section>
+<div class="stack">
+  <section class="card"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}
+    <div class="card-foot"><span>{{policy}}</span></div></section>
+  <section class="card"><div class="card-head"><h2 class="card-title">All assessments</h2><span class="small muted">Includes earlier groups and closed courses</span></div>{{ pf.grade_table(rec) }}</section>
+</div>
+{% endif %}
+{% endblock %}
