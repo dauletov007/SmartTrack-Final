@@ -55,6 +55,30 @@
   <a class="stat" href="/academic"><span class="stat-label">{{ ui.icon('book') }}Enrolled courses</span><span class="stat-value">{{rec.subjects}}</span><span class="stat-note">{{rec.graded_subjects}} with grades</span></a>
   <a class="stat" href="/academic/my-group"><span class="stat-label">{{ ui.icon('group') }}Academic group</span><span class="stat-value text">{{ group.group_code if group else 'Not assigned' }}</span></a>
 </section>
+{% if coach_enabled or coach_state %}
+<section class="card mb-18" id="student-coach">
+  <div class="card-head"><h2 class="card-title">{{ 'ИИ-помощник' if lang=='ru' else 'AI study assistant' }}</h2></div>
+  <div class="card-body">
+    {% if coach_advice %}
+      <p style="white-space:pre-line;overflow-wrap:anywhere">{{ coach_advice }}</p>
+      <ul>{% for title in coach_titles %}<li>{{ 'Курс' if lang=='ru' else 'Course' }} {{ loop.index }} · {{ title }}</li>{% endfor %}</ul>
+    {% elif coach_state=='cooldown' %}
+      <p role="status">{{ 'Подождите минуту перед следующим запросом.' if lang=='ru' else 'Wait one minute before requesting more advice.' }}</p>
+    {% elif coach_state=='unavailable' %}
+      <p role="status">{{ 'Помощник сейчас недоступен.' if lang=='ru' else 'The assistant is currently unavailable.' }}</p>
+    {% elif coach_state=='empty' or not (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused) %}
+      <p>{{ 'Советы появятся, когда будут оценки или отметки посещаемости.' if lang=='ru' else 'Advice is available once grades or attendance are recorded.' }}</p>
+    {% endif %}
+    {% if coach_enabled and (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused) %}
+      <p class="small muted">{{ 'Для совета ИИ получит сводку оценок и посещаемости за выбранный семестр.' if lang=='ru' else 'The AI receives a grade and attendance summary for the selected semester.' }}</p>
+      <form method="post" action="/dashboard{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}#student-coach">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn primary" type="submit">{{ 'Что мне улучшить?' if lang=='ru' else 'What should I improve?' }}</button>
+      </form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
 {% if not group %}<div class="banner info">{{ ui.icon('info') }}<span>You are not in an academic group yet.</span><a class="textlink" href="/academic/my-group">Request to join a group</a></div>{% endif %}
 {% if rec.graded_subjects %}
 <div class="grid cols-2 mb-18">
