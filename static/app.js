@@ -10,6 +10,17 @@
   function openDialog(d) { if (d && !d.open) { if (d.showModal) d.showModal(); else d.setAttribute('open', ''); var f = d.querySelector('input:not([type=hidden]),select,textarea'); if (f) f.focus(); } }
   function closeDialog(d) { if (d && d.open) { if (d.close) d.close(); else d.removeAttribute('open'); } }
 
+  function applyDialogValues(dialog, trigger) {
+    Array.prototype.forEach.call(trigger.attributes, function (attr) {
+      if (attr.name.indexOf('data-set-') !== 0) return;
+      var key = attr.name.slice(9);
+      var field = dialog.querySelector('[name="' + key + '"]');
+      var label = dialog.querySelector('[data-text="' + key + '"]');
+      if (field && 'value' in field) field.value = attr.value;
+      else if (label) label.textContent = attr.value;
+    });
+  }
+
   /* Sidebar on small screens */
   document.addEventListener('click', function (e) {
     var t = e.target.closest('[data-nav-toggle]');
@@ -24,14 +35,7 @@
       e.preventDefault();
       var d = document.getElementById(o.getAttribute('data-open'));
       if (d) {
-        // Optional: copy data-set-* attributes into fields of the dialog's form (reusable dialogs).
-        Array.prototype.forEach.call(o.attributes, function (a) {
-          if (a.name.indexOf('data-set-') === 0) {
-            var key = a.name.slice(9), el = d.querySelector('[name="' + key + '"]') || d.querySelector('[data-text="' + key + '"]');
-            if (!el) return;
-            if ('value' in el && el.tagName !== 'DD' && el.tagName !== 'SPAN' && el.tagName !== 'STRONG') el.value = a.value; else el.textContent = a.value;
-          }
-        });
+        applyDialogValues(d, o);
         openDialog(d);
       }
       closeMenus();
@@ -74,7 +78,13 @@
         if (!el.name || el.name === 'csrf_token' || el.type === 'password' || el.type === 'file' || el.type === 'hidden' || el.type === 'submit') return;
         if (el.type === 'checkbox') data[el.name] = el.checked; else data[el.name] = el.value;
       });
-      store.set('st-form', { id: f.id, data: data, path: location.pathname + location.search });
+      var context = {};
+      if (f.dataset.retryFields) {
+        f.dataset.retryFields.split(' ').forEach(function (name) {
+          context[name] = f.elements[name].value;
+        });
+      }
+      store.set('st-form', { id: f.id, data: data, path: location.pathname, context: context });
     }
     var b = e.submitter || f.querySelector('button[type=submit],button:not([type])');
     if (b && !b.hasAttribute('data-no-loading')) {
@@ -114,18 +124,35 @@
   /* After a validation error: restore the last form's input and reopen its dialog. */
   document.addEventListener('DOMContentLoaded', function () {
     var saved = store.get('st-form');
+    store.del('st-form');
     var failed = document.querySelector('.flash .alert:not(.good)');
-    if (saved && failed) {
-      var f = document.getElementById(saved.id);
-      if (f) {
-        Object.keys(saved.data).forEach(function (k) {
-          var el = f.elements[k]; if (!el || el.type === 'hidden') return;
-          if (el.type === 'checkbox') el.checked = !!saved.data[k]; else if (el.value !== undefined) el.value = saved.data[k];
+    var form = saved && failed && document.getElementById(saved.id);
+    if (form) {
+      var dialog = form.closest('dialog');
+      var restore = true;
+      if (form.dataset.retryFields) {
+        // Use the current page's edit button to restore labels and IDs. If the grade version
+        // changed in the meantime, the teacher must reopen Edit and review the new value.
+        var fields = form.dataset.retryFields.split(' ');
+        var trigger = saved.path === location.pathname && saved.context && dialog &&
+          Array.from(document.querySelectorAll('[data-open="' + dialog.id + '"]')).find(function (button) {
+            return fields.every(function (name) {
+              return saved.context[name] && button.getAttribute('data-set-' + name) === saved.context[name];
+            });
+          });
+        restore = Boolean(trigger);
+        if (trigger) applyDialogValues(dialog, trigger);
+      }
+      if (restore) {
+        Object.keys(saved.data).forEach(function (key) {
+          var field = form.elements[key];
+          if (!field || field.type === 'hidden') return;
+          if (field.type === 'checkbox') field.checked = !!saved.data[key];
+          else if (field.value !== undefined) field.value = saved.data[key];
         });
-        var d = f.closest('dialog'); if (d) openDialog(d);
+        if (dialog) openDialog(dialog);
       }
     }
-    store.del('st-form');
     var auto = document.querySelector('dialog[data-autoopen]'); if (auto) openDialog(auto);
   });
 })();

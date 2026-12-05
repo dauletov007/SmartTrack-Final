@@ -554,13 +554,13 @@ def install(app, db, view, require, guard, now, audit, go):
                 raise HTTPException(403)
         return view(req, 'academic_home', heading='My Courses', **ctx)
 
-    def c2_revisions(student_id):
-        with db() as c:
-            return c.execute('''SELECT r.*,u.full_name editor_name,a.title,a.max_score,sub.code,sub.name,g.id grade_id
-                FROM grade_revisions r JOIN grades g ON g.id=r.grade_id JOIN assessments a ON a.id=g.assessment_id
-                JOIN course_offerings o ON o.id=a.offering_id JOIN subjects sub ON sub.id=o.subject_id
-                LEFT JOIN users u ON u.id=r.editor_id WHERE g.student_id=%s ORDER BY r.edited_at DESC, r.id DESC''',
-                             (student_id,)).fetchall()
+    def parent_grade_revisions(c, student_id, semester_id, subject_id):
+        return c.execute("""SELECT r.*,u.full_name editor_name,a.title,a.max_score,sub.code,sub.name,g.id grade_id
+            FROM grade_revisions r JOIN grades g ON g.id=r.grade_id JOIN assessments a ON a.id=g.assessment_id
+            JOIN course_offerings o ON o.id=a.offering_id JOIN subjects sub ON sub.id=o.subject_id
+            LEFT JOIN users u ON u.id=r.editor_id
+            WHERE g.student_id=%s AND o.semester_id=%s AND (%s=0 OR o.subject_id=%s)
+            ORDER BY r.edited_at DESC, r.id DESC""", (student_id, semester_id, subject_id, subject_id)).fetchall()
 
     # --------------------------------------------------------------- parent
     @app.get('/academic/parent/{student_id}')
@@ -583,7 +583,7 @@ def install(app, db, view, require, guard, now, audit, go):
             subjects = sorted({(o['subject_id'], o['code'], o['name']) for o in offerings}, key=lambda x: x[1])
             subject = subject if any(x[0] == subject for x in subjects) else 0
             rec = perf.build_record(c, student_id, [o for o in offerings if not subject or o['subject_id'] == subject])
-        revisions = c2_revisions(student_id)
+            revisions = parent_grade_revisions(c, student_id, sem['id'], subject) if sem else []
         return view(req, 'academic_parent', heading=child['full_name'], child=child, group=group, semester=sem,
                     semesters=semesters, subjects=subjects, subject=subject, rec=rec, revisions=revisions,
                     tab=tab if tab in ('courses', 'grades', 'attendance', 'history') else 'courses')
@@ -1186,9 +1186,11 @@ def install(app, db, view, require, guard, now, audit, go):
                             tab=tab if tab in ('overview', 'assessments', 'grades', 'attendance') else 'overview')
             students = roster(c, o['group_id'])
             assessments = c.execute('''SELECT a.*,(SELECT COUNT(*) FROM grades g WHERE g.assessment_id=a.id) grade_count,
+                (SELECT COUNT(*) FROM grades g WHERE g.assessment_id=a.id AND g.student_id=ANY(%s)) roster_grade_count,
                 (SELECT COUNT(*) FROM assessment_revisions r WHERE r.assessment_id=a.id) edits
                 FROM assessments a WHERE a.offering_id=%s
-                ORDER BY (a.category IS NULL), (a.category='final'), a.id''', (offering_id,)).fetchall()
+                ORDER BY (a.category IS NULL), (a.category='final'), a.id''',
+                                    ([s['id'] for s in students], offering_id)).fetchall()
             grades = c.execute('''SELECT gr.*,u.full_name student_name,
                 (SELECT COUNT(*) FROM grade_revisions r WHERE r.grade_id=gr.id) revisions
                 FROM grades gr JOIN assessments a ON a.id=gr.assessment_id JOIN users u ON u.id=gr.student_id
@@ -1341,7 +1343,7 @@ def install(app, db, view, require, guard, now, audit, go):
                 if not a:
                     raise FormError(404, 'Assessment no longer exists.', '/academic/offering/%d' % o['id'])
                 new_cat = a['category'] or category
-                back = tab_url(o['id'], new_cat)
+                back = tab_url(o['id'], a['category'] or 'prefinal')
                 if definable_reason(o):
                     raise FormError(409, definable_reason(o), back)
                 if new_cat not in ('prefinal', 'final'):
@@ -1380,9 +1382,9 @@ def install(app, db, view, require, guard, now, audit, go):
                           (assessment_id, u['id'], now(), text))
                 do_audit(c, u, 'assessment.updated', assessment_id, '%s: %s' % (title, text))
         except UniqueViolation:
-            raise FormError(409, 'This course already has a Final Exam.', '/academic/offering/%d?tab=final' % a['offering_id'])
+            raise FormError(409, 'This course already has a Final Exam.', back)
         notice(req, '"%s" updated (%s). Results are recalculated automatically.' % (title, text))
-        return go(back)
+        return go(tab_url(o['id'], new_cat))
 
     def deletion_target(c, u, assessment_id, lock=False):
         """Load an assessment for deletion and check permission: admin anywhere, teacher only for their own writable course."""

@@ -7,7 +7,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request, Form, HTTPException
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from fastapi.responses import RedirectResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -205,10 +205,22 @@ def home(req:Request):return view(req,'home')
 def setlang(req:Request,lang:str):
     if lang not in ('en','ru'):raise HTTPException(404)
     req.session['lang']=lang
-    from urllib.parse import urlparse
+    from urllib.parse import urlencode, urlparse
     back=req.headers.get('referer','/')
     parsed=urlparse(back)
     return go(parsed.path if parsed.path.startswith('/') and not parsed.path.startswith('//') else '/')
+def email_step(path, email):
+    return path + '?' + urlencode({'email': email})
+
+
+def available_invitation(conn, code):
+    return conn.execute("""SELECT inv.id, inv.student_id FROM invites inv
+        JOIN users student ON student.id = inv.student_id
+        WHERE inv.code_hash = %s AND NOT inv.revoked AND inv.used_by IS NULL AND inv.expires_at > %s
+          AND student.role = 'student' AND NOT student.blocked AND student.verified
+        FOR UPDATE OF inv""", (digest(code.strip()), now())).fetchone()
+
+
 @app.get('/register')
 def register_page(req:Request):return view(req,'register')
 @app.post('/register')
@@ -220,7 +232,7 @@ def register(req:Request,full_name:str=Form(...),email:str=Form(...),password:st
         if c.execute('SELECT id FROM users WHERE email=%s',(email,)).fetchone():return view(req,'register',error='Email already registered.')
         inv=None
         if role=='parent':
-            inv=c.execute('SELECT * FROM invites WHERE code_hash=%s AND NOT revoked AND used_by IS NULL AND expires_at>%s FOR UPDATE',(digest(invite_code.strip()),now())).fetchone()
+            inv=available_invitation(c, invite_code)
             if not inv:return view(req,'register',error='Invalid or expired student invitation.')
         u=c.execute('INSERT INTO users(email,password_hash,full_name,role,teacher_status,created_at) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id',
           (email,pwd_hash(password),full_name,role,'pending_email' if role=='teacher' else 'none',now())).fetchone()
@@ -232,8 +244,8 @@ def register(req:Request,full_name:str=Form(...),email:str=Form(...),password:st
     try:send_mail(email,'SmartTrack — email verification',f'Your SmartTrack verification code is: {code}\nValid for 10 minutes. Do not share it.')
     except Exception:
         logger.exception('Registration email delivery failed')
-        return view(req,'message',heading='Account created',message='Email delivery failed. Check SMTP settings and use Resend code on the verification page.',next_url='/verify?email='+email)
-    return go('/verify?email='+email)
+        return view(req,'message',heading='Account created',message='Email delivery failed. Check SMTP settings and use Resend code on the verification page.',next_url=email_step('/verify', email))
+    return go(email_step('/verify', email))
 @app.get('/verify')
 def verify_page(req:Request,email:str=''):return view(req,'verify',email=email)
 @app.post('/verify')
@@ -252,7 +264,7 @@ def verify(req:Request,email:str=Form(...),code:str=Form(...),csrf_token:str=For
         if admin:
             try:send_mail(admin,'SmartTrack — teacher approval code',f'TEACHER REQUEST\nName: {u["full_name"]}\nEmail: {email}\nApproval code: {approval}\nValid: 24 hours. Only share with the teacher after checking their identity.')
             except Exception:logger.exception('Admin teacher code email failed')
-        return go('/teacher-approval?email='+email)
+        return go(email_step('/teacher-approval', email))
     return view(req,'message',heading='Email confirmed!',message='You may now log in.',next_url='/login')
 @app.post('/resend')
 def resend(req:Request,email:str=Form(...),purpose:str=Form('email'),csrf_token:str=Form(...)):
@@ -294,8 +306,8 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
             return view(req,'login',error='Invalid email or password.')
         c.execute('DELETE FROM login_attempts WHERE email=%s',(email,))
     if u['blocked']:return view(req,'login',error='This account is blocked.')
-    if not u['verified']:return go('/verify?email='+email)
-    if u['role']=='teacher' and u['teacher_status']!='approved':return go('/teacher-approval?email='+email)
+    if not u['verified']:return go(email_step('/verify', email))
+    if u['role']=='teacher' and u['teacher_status']!='approved':return go(email_step('/teacher-approval', email))
     language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
     return go('/dashboard')
 @app.post('/logout')
@@ -361,6 +373,29 @@ def revoke_invite(req:Request,id:int=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req,'student')
     with db() as c:c.execute('UPDATE invites SET revoked=TRUE WHERE id=%s AND student_id=%s',(id,u['id']))
     return go('/dashboard')
+@app.post('/invite/accept')
+def accept_invitation(req: Request, invite_code: str = Form(''), csrf_token: str = Form(...)):
+    guard(req, csrf_token)
+    parent = require(req, 'parent')
+    ru = req.session.get('lang') == 'ru'
+    with db() as c:
+        invitation = available_invitation(c, invite_code)
+        if not invitation:
+            req.session['academic_error'] = ('Код приглашения недействителен или просрочен.'
+                                             if ru else 'Invalid or expired student invitation.')
+        else:
+            linked = c.execute("""INSERT INTO parent_links(parent_id, student_id, linked_at)
+                VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING student_id""",
+                               (parent['id'], invitation['student_id'], now())).fetchone()
+            if linked:
+                c.execute('UPDATE invites SET used_by=%s WHERE id=%s', (parent['id'], invitation['id']))
+                req.session['academic_notice'] = ('Ученик добавлен.' if ru else 'Student linked successfully.')
+            else:
+                req.session['academic_notice'] = ('Этот ученик уже привязан.'
+                                                  if ru else 'This student is already linked.')
+    return go('/dashboard')
+
+
 @app.post('/unlink')
 def unlink(req:Request,other:int=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req)
@@ -422,7 +457,7 @@ def forgot(req:Request,email:str=Form(...),csrf_token:str=Form(...)):
     if code:
         try:send_mail(email,'SmartTrack — password reset',f'Your password reset code is: {code}\nExpires in 10 minutes.')
         except Exception:logger.exception('Reset email delivery failed')
-    return go('/reset?email='+email)
+    return go(email_step('/reset', email))
 @app.get('/reset')
 def reset_page(req:Request,email:str=''):return view(req,'reset',email=email)
 @app.post('/reset')

@@ -113,11 +113,18 @@
 {% endfor %}</div>
 {% else %}<section class="card">{{ ui.empty('No linked student', 'Ask your student to create an invitation code in SmartTrack, then register or link with it.', 'heart') }}</section>{% endif %}
 <section class="card mt-18">
-  <div class="card-head"><h2 class="card-title">{{'Привязанный студент' if lang=='ru' else 'Linked students'}}</h2></div>
+  <div class="card-head"><h2 class="card-title">{{'Привязанные ученики' if lang=='ru' else 'Linked students'}}</h2></div>
   {% if links %}<ul class="list">{% for l in links %}<li><span class="avatar">{{ ui.initials(l.full_name) }}</span><div class="grow"><div class="title">{{l.full_name}}</div><div class="desc">{{l.university or l.email}}</div></div>
     <a class="btn ghost sm" href="/academic/parent/{{l.id}}">{{'Предметы и оценки' if lang=='ru' else 'Courses & grades'}}</a>
     <form method="post" action="/unlink" data-confirm="Disconnect from {{l.full_name}}? You will lose access to their results." data-confirm-label="Disconnect">{{ ui.csrf_input() }}<input type="hidden" name="other" value="{{l.id}}"><button class="btn ghost sm">{{ ui.icon('unlink') }}{{'Отключить' if lang=='ru' else 'Disconnect'}}</button></form></li>{% endfor %}</ul>
-  {% else %}<div class="card-body muted small">{{'Нет привязки.' if lang=='ru' else 'No linked student.'}}</div>{% endif %}
+  {% endif %}
+  <form class="form card-body" method="post" action="/invite/accept">{{ ui.csrf_input() }}
+    <div class="field">
+      <label for="parent-invite-code">{{ 'Код приглашения ученика' if lang=='ru' else 'Student invitation code' }}</label>
+      <input id="parent-invite-code" name="invite_code" placeholder="ST-…" maxlength="100" required>
+    </div>
+    <div><button class="btn primary">{{ 'Добавить ученика' if lang=='ru' else 'Link student' }}</button></div>
+  </form>
 </section>
 {% endif %}
 {% endblock %}
