@@ -179,8 +179,26 @@ MIGRATION_V4 = [
 ]
 
 
+# Version 5 (QA fixes): server-side requests of the student AI study assistant. Additive only.
+# A row is a reservation ('pending') that becomes 'succeeded' or 'failed' after the provider call. It is bound to the
+# student and the selected semester, so the dashboard can show the result after POST → 303 → GET without putting the
+# advice into the URL or a cookie. Only a successful answer starts the one-minute limit.
+MIGRATION_V5 = [
+"""CREATE TABLE IF NOT EXISTS student_coach_requests (
+ id BIGSERIAL PRIMARY KEY,
+ student_id BIGINT NOT NULL REFERENCES users(id),
+ semester_id BIGINT,
+ status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','succeeded','failed')),
+ advice TEXT NOT NULL DEFAULT '',
+ titles TEXT NOT NULL DEFAULT '[]',
+ created_at BIGINT NOT NULL,
+ finished_at BIGINT)""",
+"CREATE INDEX IF NOT EXISTS idx_student_coach_requests_student ON student_coach_requests(student_id, created_at)",
+]
+
+
 def migrate(c):
-    for statement in MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4:
+    for statement in MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5:
         c.execute(statement)
 
 

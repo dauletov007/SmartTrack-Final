@@ -59,15 +59,19 @@
 <section class="card mb-18" id="student-coach">
   <div class="card-head"><h2 class="card-title">{{ 'ИИ-помощник' if lang=='ru' else 'AI study assistant' }}</h2></div>
   <div class="card-body">
+    {# Status of the last request first; a previous answer (same student and semester) stays visible below it. #}
+    {% if coach_state=='cooldown' %}
+      <p role="status">{{ 'Подождите минуту перед следующим запросом.' if lang=='ru' else 'Wait one minute before requesting more advice.' }}</p>
+    {% elif coach_state=='busy' %}
+      <p role="status">{{ 'Предыдущий запрос ещё выполняется. Обновите страницу через несколько секунд.' if lang=='ru' else 'Your previous request is still running. Reload the page in a few seconds.' }}</p>
+    {% elif coach_state=='unavailable' %}
+      <p role="status">{{ 'Помощник сейчас недоступен. Попробуйте ещё раз.' if lang=='ru' else 'The assistant is currently unavailable. You can try again now.' }}</p>
+    {% elif coach_state=='empty' or (not coach_advice and not (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused)) %}
+      <p>{{ 'Советы появятся, когда будут оценки или отметки посещаемости.' if lang=='ru' else 'Advice is available once grades or attendance are recorded.' }}</p>
+    {% endif %}
     {% if coach_advice %}
       <p style="white-space:pre-line;overflow-wrap:anywhere">{{ coach_advice }}</p>
       <ul>{% for title in coach_titles %}<li>{{ 'Курс' if lang=='ru' else 'Course' }} {{ loop.index }} · {{ title }}</li>{% endfor %}</ul>
-    {% elif coach_state=='cooldown' %}
-      <p role="status">{{ 'Подождите минуту перед следующим запросом.' if lang=='ru' else 'Wait one minute before requesting more advice.' }}</p>
-    {% elif coach_state=='unavailable' %}
-      <p role="status">{{ 'Помощник сейчас недоступен.' if lang=='ru' else 'The assistant is currently unavailable.' }}</p>
-    {% elif coach_state=='empty' or not (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused) %}
-      <p>{{ 'Советы появятся, когда будут оценки или отметки посещаемости.' if lang=='ru' else 'Advice is available once grades or attendance are recorded.' }}</p>
     {% endif %}
     {% if coach_enabled and (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused) %}
       <p class="small muted">{{ 'Для совета ИИ получит сводку оценок и посещаемости за выбранный семестр.' if lang=='ru' else 'The AI receives a grade and attendance summary for the selected semester.' }}</p>

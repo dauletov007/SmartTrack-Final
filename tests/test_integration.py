@@ -877,7 +877,10 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
     assert not calls
 
     student.get('/lang/ru')
-    response = student.post(f'/dashboard?semester={world.sem}', {'student_id': world.s2})
+    posted = student.post(f'/dashboard?semester={world.sem}', {'student_id': world.s2})
+    assert posted.status_code == 303                                     # POST → 303 → GET
+    assert posted.headers['location'] == f'/dashboard?semester={world.sem}#student-coach'
+    response = student.get(posted.headers['location'])
     assert response.status_code == 200
     assert response.headers['Cache-Control'] == 'no-store'
     assert 'Что мне улучшить?' in response.text
@@ -898,7 +901,10 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
         'course_open': True,
         'final_exam_percent_needed_to_pass': 65.0,
     }]
-    assert student.post('/dashboard').status_code == 429
+    limited = student.post('/dashboard')
+    assert limited.status_code == 303
+    page = student.get(limited.headers['location'])
+    assert page.status_code == 200 and 'Подождите минуту' in page.text
     assert len(calls) == 1
 
     def timeout(*args, **kwargs):
@@ -906,7 +912,9 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
 
     monkeypatch.setattr(httpx, 'post', timeout)
     failed = peer.post(f'/dashboard?semester={world.sem}')
-    assert failed.status_code == 503
+    assert failed.status_code == 303
+    failed = peer.get(failed.headers['location'])
+    assert failed.status_code == 200
     assert 'The assistant is currently unavailable.' in failed.text
     assert peer.get('/dashboard').status_code == 200
 
@@ -921,10 +929,15 @@ def test_student_coach_without_records_or_api_key(monkeypatch):
 
     monkeypatch.setattr(httpx, 'post', unexpected)
     response = student.post('/dashboard')
+    assert response.status_code == 303
+    response = student.get(response.headers['location'])
     assert response.status_code == 200
     assert 'Advice is available once grades or attendance are recorded.' in response.text
     assert 'What should I improve?' not in response.text
 
     monkeypatch.delenv('OPENAI_API_KEY')
     assert 'AI study assistant' not in student.get('/dashboard').text
-    assert student.post('/dashboard').status_code == 503
+    response = student.post('/dashboard')
+    assert response.status_code == 303
+    response = student.get(response.headers['location'])
+    assert response.status_code == 200 and 'The assistant is currently unavailable.' in response.text
