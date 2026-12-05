@@ -191,3 +191,18 @@ email/password change and reset; Admin user list, search, block/unblock, teacher
 Security: PBKDF2-SHA256 passwords, CSRF tokens on every form, server-side role checks, hashed one-use
 codes, session invalidation on password change. This is a local MVP; for public deployment use HTTPS
 (`COOKIE_SECURE=1`), a persistent `SESSION_SECRET`, backups and a security review.
+
+## Optional AI study assistant
+
+Set `OPENAI_API_KEY` in the server environment and restart SmartTrack to show the
+assistant on the student dashboard. For local development, use the ignored
+`.env` file and load it before launching the server. Set `SMARTTRACK_AI_MODEL`
+to override the default `gpt-4.1-mini`. The server needs HTTPS access to
+`api.openai.com`; in Codex Cloud, add this destination in environment settings if
+outbound access is restricted.
+
+On request, SmartTrack sends grade and attendance summaries for the selected
+semester to OpenAI. The request uses temporary course numbers and excludes
+names, email addresses, course titles and database IDs. Those numbers are mapped
+back to course titles in the dashboard. Advice is available in Russian and
+English and is limited to one request per student per minute.

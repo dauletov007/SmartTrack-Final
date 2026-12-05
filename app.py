@@ -15,6 +15,8 @@ from starlette.middleware.sessions import SessionMiddleware
 from psycopg import connect
 from psycopg.rows import dict_row
 
+import student_coach
+
 ROOT=Path(__file__).resolve().parent
 DATABASE_URL=os.environ.get('DATABASE_URL','')
 SECRET=os.environ.get('SESSION_SECRET','')
@@ -317,6 +319,17 @@ def logout(req:Request,csrf_token:str=Form(...)):
 def dashboard(req:Request,semester:int=0):
     u=require(req)
     if u['role']=='admin':return go('/academic/admin')
+    return render_dashboard(req, u, semester)
+
+
+@app.post('/dashboard')
+def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Form(...)):
+    u = require(req, 'student')
+    guard(req, csrf_token)
+    return render_dashboard(req, u, semester, coach_requested=True)
+
+
+def render_dashboard(req, u, semester, *, coach_requested=False):
     from academic import overview_data
     with db() as c:
         p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
@@ -330,7 +343,51 @@ def dashboard(req:Request,semester:int=0):
             users=c.execute('SELECT id,full_name,email,role,teacher_status,verified,blocked,created_at FROM users ORDER BY id DESC LIMIT 200').fetchall()
             stats={row['role']:row['count'] for row in c.execute('SELECT role,COUNT(*) AS count FROM users GROUP BY role').fetchall()}
             events=c.execute('SELECT a.*,u.email actor FROM audit a LEFT JOIN users u ON a.actor_id=u.id ORDER BY a.id DESC LIMIT 20').fetchall()
-    return view(req,'dashboard',page_title='Overview',profile=p,links=links,invites=invites,stats=stats,users=users,events=events,**overview)
+        key = student_coach.api_key() if u['role'] == 'student' else ''
+        summaries, titles, coach_state = [], [], ''
+        if coach_requested:
+            summaries, titles = student_coach.study_context(overview['perf'])
+            if not key:
+                coach_state = 'unavailable'
+            elif not summaries:
+                coach_state = 'empty'
+            elif not reserve_coach_request(c, u['id']):
+                coach_state = 'cooldown'
+
+    advice = ''
+    if coach_requested and not coach_state:
+        try:
+            advice = student_coach.generate_advice(summaries, req.session.get('lang'), key)
+        except student_coach.CoachUnavailable:
+            logger.warning('Student study advice provider unavailable')
+            coach_state = 'unavailable'
+
+    response = view(req,'dashboard',page_title='Overview',profile=p,links=links,invites=invites,
+                    stats=stats,users=users,events=events,coach_enabled=bool(key),
+                    coach_advice=advice,coach_titles=titles,coach_state=coach_state,**overview)
+    if u['role'] == 'student':
+        response.headers['Cache-Control'] = 'no-store'
+    if coach_state == 'cooldown':
+        response.status_code = 429
+        response.headers['Retry-After'] = str(student_coach.COOLDOWN_SECONDS)
+    elif coach_state == 'unavailable':
+        response.status_code = 503
+    return response
+
+
+def reserve_coach_request(c, student_id):
+    # Serialize reservations across workers before releasing the connection for the API call.
+    action = 'student_coach.request'
+    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (f'{action}:{student_id}',))
+    cutoff = now() - student_coach.COOLDOWN_SECONDS
+    recent = c.execute(
+        'SELECT 1 FROM audit WHERE actor_id=%s AND action=%s AND created_at>%s LIMIT 1',
+        (student_id, action, cutoff),
+    ).fetchone()
+    if recent:
+        return False
+    audit(c, student_id, action)
+    return True
 
 @app.get('/admin/users')
 def admin_users(req:Request,q:str='',role:str='',status:str=''):

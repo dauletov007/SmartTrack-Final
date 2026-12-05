@@ -7,9 +7,11 @@ Run against a SEPARATE disposable database, never the one in .env:
 Every test starts from empty tables in that database.
 """
 import io
+import json
 import re
 import zipfile
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 
@@ -827,3 +829,102 @@ def test_migration_from_previous_schema_preserves_data(monkeypatch):
     with pytest.raises(psycopg.errors.UniqueViolation):
         with app.db() as c:
             c.execute("UPDATE assessments SET category='final', weight=40 WHERE title='Old exam'")
+
+
+def test_student_coach_uses_only_own_semester_data(monkeypatch):
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    monkeypatch.delenv('SMARTTRACK_AI_MODEL', raising=False)
+    world = World()
+    teacher = Session('john@test.io')
+    prefinal = world.approved_assessment(teacher, title='Private assessment title', weight='60')
+    world.approved_assessment(teacher, title='Final', category='final', weight='40')
+    assert teacher.submit('/academic/grades', {
+        'assessment_id': prefinal, 'student_id': [world.s1, world.s2], 'score': ['40', '92'],
+    })[3]
+
+    assert world.admin.submit('/academic/semester', {
+        'label': 'Spring 2027', 'start_date': '2027-01-10', 'end_date': '2027-05-30', 'activate': '1',
+    })[3]
+    other_semester = ids('semesters')[-1]
+    other_offering = world.assign(world.sub, world.g1, world.t1, semester=other_semester)
+    other_assessment = world.approved_assessment(teacher, offering=other_offering)
+    assert teacher.submit('/academic/grade', {
+        'assessment_id': other_assessment, 'student_id': world.s1, 'score': '80',
+    })[3]
+
+    student = Session('alice@test.io')
+    peer = Session('bob@test.io')
+    calls = []
+
+    def provider(url, *, headers, json, timeout):
+        calls.append(json)
+        assert url == 'https://api.openai.com/v1/responses'
+        assert headers['Authorization'] == 'Bearer test-key'
+        assert timeout > 0
+        return httpx.Response(200, request=httpx.Request('POST', url), json={
+            'status': 'completed',
+            'output': [{'type': 'message', 'content': [
+                {'type': 'output_text', 'text': 'Курс 1: повторите материал. <script>test</script>'},
+            ]}],
+        })
+
+    monkeypatch.setattr(httpx, 'post', provider)
+    assert 'What should I improve?' in student.get('/dashboard').text
+    assert 'What should I improve?' not in Session('parent@test.io').get('/dashboard').text
+    assert Session('parent@test.io').post('/dashboard').status_code == 403
+    assert TestClient(app.app).post('/dashboard', data={'csrf_token': 'x'}).status_code == 403
+    assert student.post('/dashboard', {'csrf_token': 'wrong'}).status_code == 403
+    assert not calls
+
+    student.get('/lang/ru')
+    response = student.post(f'/dashboard?semester={world.sem}', {'student_id': world.s2})
+    assert response.status_code == 200
+    assert response.headers['Cache-Control'] == 'no-store'
+    assert 'Что мне улучшить?' in response.text
+    assert 'Курс 1 · Mathematics' in response.text
+    assert '&lt;script&gt;test&lt;/script&gt;' in response.text
+    assert '<script>test</script>' not in response.text
+
+    assert len(calls) == 1
+    assert calls[0]['store'] is False
+    assert 'Russian' in calls[0]['instructions']
+    assert json.loads(calls[0]['input']) == [{
+        'course_number': 1,
+        'grade_percent': 40.0,
+        'grade_state': 'provisional',
+        'attendance': {'present': 0, 'absent': 0, 'excused': 0},
+        'low_grade': True,
+        'low_attendance': False,
+        'course_open': True,
+        'final_exam_percent_needed_to_pass': 65.0,
+    }]
+    assert student.post('/dashboard').status_code == 429
+    assert len(calls) == 1
+
+    def timeout(*args, **kwargs):
+        raise httpx.ReadTimeout('provider timed out')
+
+    monkeypatch.setattr(httpx, 'post', timeout)
+    failed = peer.post(f'/dashboard?semester={world.sem}')
+    assert failed.status_code == 503
+    assert 'The assistant is currently unavailable.' in failed.text
+    assert peer.get('/dashboard').status_code == 200
+
+
+def test_student_coach_without_records_or_api_key(monkeypatch):
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    make_user('student@test.io', 'student')
+    student = Session('student@test.io')
+
+    def unexpected(*args, **kwargs):
+        pytest.fail('Provider must not be called')
+
+    monkeypatch.setattr(httpx, 'post', unexpected)
+    response = student.post('/dashboard')
+    assert response.status_code == 200
+    assert 'Advice is available once grades or attendance are recorded.' in response.text
+    assert 'What should I improve?' not in response.text
+
+    monkeypatch.delenv('OPENAI_API_KEY')
+    assert 'AI study assistant' not in student.get('/dashboard').text
+    assert student.post('/dashboard').status_code == 503
