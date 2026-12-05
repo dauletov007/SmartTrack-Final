@@ -315,21 +315,51 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
 @app.post('/logout')
 def logout(req:Request,csrf_token:str=Form(...)):
     guard(req,csrf_token);req.session.clear();return go('/')
+@app.post('/dashboard')
+def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Form(...)):
+    """Student AI study assistant: POST → 303 → GET.
+
+    1. A short transaction checks the limit and stores a 'pending' reservation for this student and semester.
+    2. The provider is called with no database connection or transaction open.
+    3. A second short transaction finishes exactly this reservation (by id and student).
+    The result is kept on the server; the session cookie only holds the opaque request number and a status word.
+    Access denials and CSRF errors still answer 403 (require/guard raise before anything else)."""
+    u = require(req, 'student')
+    guard(req, csrf_token)
+    from academic import overview_data
+    key = student_coach.api_key()
+    with db() as c:
+        overview = overview_data(c, u, semester)
+        sem = overview.get('perf_semester')
+        semester_id = sem['id'] if sem else None
+        summaries, titles = student_coach.study_context(overview['perf'])
+        state, request_id = '', None
+        if not key:
+            state = 'unavailable'
+        elif not summaries:
+            state = 'empty'
+        else:
+            state, request_id = reserve_coach_request(c, u['id'], semester_id, titles)
+    # The transaction above is committed and its connection closed before the (slow) provider call.
+    if request_id:
+        try:
+            advice, outcome = student_coach.generate_advice(summaries, req.session.get('lang'), key), 'succeeded'
+        except student_coach.CoachUnavailable:
+            logger.warning('Student study advice provider unavailable')
+            advice, outcome = '', 'failed'
+        with db() as c:
+            finish_coach_request(c, request_id, u['id'], outcome, advice)
+        req.session['coach_request'] = request_id
+        req.session.pop('coach_state', None)
+    else:
+        req.session['coach_state'] = state
+    return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
+
+
 @app.get('/dashboard')
 def dashboard(req:Request,semester:int=0):
     u=require(req)
     if u['role']=='admin':return go('/academic/admin')
-    return render_dashboard(req, u, semester)
-
-
-@app.post('/dashboard')
-def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Form(...)):
-    u = require(req, 'student')
-    guard(req, csrf_token)
-    return render_dashboard(req, u, semester, coach_requested=True)
-
-
-def render_dashboard(req, u, semester, *, coach_requested=False):
     from academic import overview_data
     with db() as c:
         p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
@@ -339,55 +369,63 @@ def render_dashboard(req, u, semester, *, coach_requested=False):
             links=c.execute('SELECT u.id,u.full_name,u.email FROM parent_links l JOIN users u ON u.id=l.parent_id WHERE l.student_id=%s',(u['id'],)).fetchall()
             invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
         if u['role']=='parent':links=c.execute('SELECT u.id,u.full_name,u.email,p.university FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id WHERE l.parent_id=%s',(u['id'],)).fetchall()
-        if u['role']=='admin':
-            users=c.execute('SELECT id,full_name,email,role,teacher_status,verified,blocked,created_at FROM users ORDER BY id DESC LIMIT 200').fetchall()
-            stats={row['role']:row['count'] for row in c.execute('SELECT role,COUNT(*) AS count FROM users GROUP BY role').fetchall()}
-            events=c.execute('SELECT a.*,u.email actor FROM audit a LEFT JOIN users u ON a.actor_id=u.id ORDER BY a.id DESC LIMIT 20').fetchall()
         key = student_coach.api_key() if u['role'] == 'student' else ''
-        summaries, titles, coach_state = [], [], ''
-        if coach_requested:
-            summaries, titles = student_coach.study_context(overview['perf'])
-            if not key:
+        advice, titles, coach_state = '', [], ''
+        if u['role'] == 'student':
+            coach_state = req.session.pop('coach_state', '')
+            sem = overview.get('perf_semester')
+            result = coach_result(c, req.session.get('coach_request'), u['id'], sem['id'] if sem else None)
+            if result and result['status'] == 'succeeded':
+                advice, titles = result['advice'], json.loads(result['titles'] or '[]')
+            elif result and result['status'] == 'failed' and not coach_state:
                 coach_state = 'unavailable'
-            elif not summaries:
-                coach_state = 'empty'
-            elif not reserve_coach_request(c, u['id']):
-                coach_state = 'cooldown'
-
-    advice = ''
-    if coach_requested and not coach_state:
-        try:
-            advice = student_coach.generate_advice(summaries, req.session.get('lang'), key)
-        except student_coach.CoachUnavailable:
-            logger.warning('Student study advice provider unavailable')
-            coach_state = 'unavailable'
-
     response = view(req,'dashboard',page_title='Overview',profile=p,links=links,invites=invites,
                     stats=stats,users=users,events=events,coach_enabled=bool(key),
                     coach_advice=advice,coach_titles=titles,coach_state=coach_state,**overview)
     if u['role'] == 'student':
         response.headers['Cache-Control'] = 'no-store'
-    if coach_state == 'cooldown':
-        response.status_code = 429
-        response.headers['Retry-After'] = str(student_coach.COOLDOWN_SECONDS)
-    elif coach_state == 'unavailable':
-        response.status_code = 503
     return response
 
 
-def reserve_coach_request(c, student_id):
-    # Serialize reservations across workers before releasing the connection for the API call.
-    action = 'student_coach.request'
-    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', (f'{action}:{student_id}',))
-    cutoff = now() - student_coach.COOLDOWN_SECONDS
-    recent = c.execute(
-        'SELECT 1 FROM audit WHERE actor_id=%s AND action=%s AND created_at>%s LIMIT 1',
-        (student_id, action, cutoff),
-    ).fetchone()
-    if recent:
-        return False
-    audit(c, student_id, action)
-    return True
+COACH_PENDING_SECONDS = 60      # an unfinished reservation older than this (crashed worker) no longer blocks
+COACH_RESULT_SECONDS = 30 * 60  # how long a finished result is shown on the dashboard
+COACH_KEEP_SECONDS = 24 * 3600  # older finished requests of the student are removed
+
+
+def reserve_coach_request(c, student_id, semester_id, titles):
+    """Return (state, request_id). state is '' with a new reservation, or 'busy' / 'cooldown'.
+
+    The advisory lock serialises parallel requests of the same student until this short transaction commits,
+    so a second request sees the first one's 'pending' row and is refused instead of calling the provider twice."""
+    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', ('student_coach:%d' % student_id,))
+    t = now()
+    if c.execute("""SELECT 1 FROM student_coach_requests WHERE student_id=%s AND status='pending'
+            AND created_at>%s LIMIT 1""", (student_id, t - COACH_PENDING_SECONDS)).fetchone():
+        return 'busy', None
+    if c.execute("""SELECT 1 FROM student_coach_requests WHERE student_id=%s AND status='succeeded'
+            AND finished_at>%s LIMIT 1""", (student_id, t - student_coach.COOLDOWN_SECONDS)).fetchone():
+        return 'cooldown', None
+    c.execute('DELETE FROM student_coach_requests WHERE student_id=%s AND created_at<%s', (student_id, t - COACH_KEEP_SECONDS))
+    row = c.execute("""INSERT INTO student_coach_requests(student_id, semester_id, status, titles, created_at)
+        VALUES (%s, %s, 'pending', %s, %s) RETURNING id""", (student_id, semester_id, json.dumps(titles), t)).fetchone()
+    return '', row['id']
+
+
+def finish_coach_request(c, request_id, student_id, outcome, advice):
+    """Finish only this student's own pending reservation. A failure does not start the one-minute limit."""
+    return c.execute("""UPDATE student_coach_requests SET status=%s, advice=%s, finished_at=%s
+        WHERE id=%s AND student_id=%s AND status='pending' RETURNING id""",
+                     (outcome, advice if outcome == 'succeeded' else '', now(), request_id, student_id)).fetchone()
+
+
+def coach_result(c, request_id, student_id, semester_id):
+    """The finished result of the student's last request, only for the same student and selected semester."""
+    if not request_id:
+        return None
+    return c.execute("""SELECT status, advice, titles FROM student_coach_requests
+        WHERE id=%s AND student_id=%s AND semester_id IS NOT DISTINCT FROM %s
+        AND status IN ('succeeded','failed') AND finished_at>%s""",
+                     (request_id, student_id, semester_id, now() - COACH_RESULT_SECONDS)).fetchone()
 
 @app.get('/admin/users')
 def admin_users(req:Request,q:str='',role:str='',status:str=''):
@@ -610,7 +648,8 @@ def check_schema():
         with db() as c:
             ok=c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='status'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='attendance_records'").fetchone() and \
-               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='weight'").fetchone()
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='weight'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='student_coach_requests'").fetchone()
         if not ok:
             logger.error('SmartTrack database schema is out of date. Back up the database, then run: /usr/bin/python3 app.py init-db')
             print('\n*** SmartTrack: database schema is out of date. Back up, then run: /usr/bin/python3 app.py init-db ***\n',flush=True)

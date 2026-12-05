@@ -1,0 +1,215 @@
+"""Regression tests for the student AI study assistant (QA report for commit ce53efd).
+
+The OpenAI provider is always replaced by a local fake (httpx.post is monkeypatched); no real request is made.
+Covered: failure → immediate retry → success → one-minute limit; F5 after POST → 303 → GET never calls the provider
+again; parallel requests of one student call the provider once; finishing a request releases only its own
+reservation; no PostgreSQL transaction or lock is held while the provider is called; nothing from the advice or the
+student's data goes into the URL or the session cookie.
+"""
+import base64
+import json
+import threading
+import time
+
+import httpx
+import pytest
+
+import app
+from helpers import Session, ids, q, q1
+from test_integration import World, database, clean  # noqa: F401  (autouse: separate test DB, truncated per test)
+
+ADVICE = 'Course 1: revise the first chapters with a weekly plan.'
+
+
+def ok_response(text=ADVICE):
+    return httpx.Response(200, request=httpx.Request('POST', 'https://api.openai.com/v1/responses'), json={
+        'status': 'completed',
+        'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': text}]}]})
+
+
+class Provider:
+    """Fake OpenAI: each call takes the next behaviour ('ok' or 'fail'); records the calls."""
+
+    def __init__(self, *plan):
+        self.plan, self.calls, self.during_call = list(plan), [], []
+
+    def __call__(self, url, *, headers, json, timeout):
+        self.calls.append(json)
+        # While the provider is called, the app must not hold a transaction or an advisory lock.
+        with app.db() as c:
+            self.during_call.append(c.execute("""SELECT
+                (SELECT COUNT(*) FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid()
+                   AND state LIKE 'idle in transaction%%') open_tx,
+                (SELECT COUNT(*) FROM pg_locks WHERE locktype='advisory' AND pid<>pg_backend_pid()) advisory""").fetchone())
+        behaviour = self.plan.pop(0) if self.plan else 'ok'
+        if behaviour == 'fail':
+            raise httpx.ReadTimeout('provider timed out')
+        return ok_response()
+
+
+@pytest.fixture
+def graded_world(monkeypatch):
+    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    w = World()
+    t = Session('john@test.io')
+    aid = w.approved_assessment(t, title='Midterm', weight='60')
+    assert t.submit('/academic/grades', {'assessment_id': aid, 'student_id': [w.s1, w.s2], 'score': ['40', '90']})[3]
+    return w
+
+
+def ask(session, semester):
+    r = session.post('/dashboard?semester=%d' % semester)
+    assert r.status_code == 303, r.status_code
+    page = session.get(r.headers['location'])
+    assert page.status_code == 200, page.status_code
+    return r.headers['location'], page.text
+
+
+def session_payload(session):
+    cookie = session.client.cookies.get('session')
+    data = cookie.split('.')[0]
+    return base64.urlsafe_b64decode(data + '=' * (-len(data) % 4)).decode('utf-8', 'replace')
+
+
+def test_failure_then_immediate_retry_then_success_then_limit(graded_world, monkeypatch):
+    w = graded_world
+    provider = Provider('fail', 'ok')
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+
+    location, page = ask(alice, w.sem)                       # 1. provider fails
+    assert location == '/dashboard?semester=%d#student-coach' % w.sem
+    assert 'The assistant is currently unavailable.' in page and 'Overall average' in page
+    assert len(provider.calls) == 1
+    assert q1('SELECT status FROM student_coach_requests')['status'] == 'failed'
+
+    location, page = ask(alice, w.sem)                       # 2. immediate retry is allowed and succeeds
+    assert len(provider.calls) == 2
+    assert ADVICE in page and 'Course 1 · Mathematics' in page
+    assert 'Wait one minute' not in page and 'unavailable' not in page
+
+    for _ in range(3):                                       # 3. F5 on the GET page never calls the provider again
+        again = alice.get(location)
+        assert again.status_code == 200 and ADVICE in again.text
+    assert len(provider.calls) == 2
+
+    location, page = ask(alice, w.sem)                       # 4. a successful answer starts the one-minute limit
+    assert 'Wait one minute before requesting more advice.' in page
+    assert len(provider.calls) == 2
+    assert alice.get(location).status_code == 200            # message is shown once; no 429 / 503 pages
+
+    # The advice and the student's data never go to the URL or the client cookie.
+    payload = session_payload(alice)
+    for secret in (ADVICE, 'Mathematics', 'Alice', 'alice@test.io'):
+        assert secret not in location and secret not in payload
+    # No transaction or advisory lock was held during either provider call.
+    assert all(row['open_tx'] == 0 and row['advisory'] == 0 for row in provider.during_call), provider.during_call
+    # The stored result is bound to the student and the semester.
+    assert ADVICE not in Session('bob@test.io').get('/dashboard?semester=%d' % w.sem).text
+    assert w.admin.submit('/academic/semester', {'label': 'Spring 2027', 'start_date': '2027-01-10',
+                                                 'end_date': '2027-05-30', 'activate': '1'})[3]
+    other = ids('semesters')[-1]
+    w.assign(w.sub, w.g1, w.t1, semester=other)              # Alice now has a course in a second semester
+    other_page = alice.get('/dashboard?semester=%d' % other).text
+    assert 'Spring 2027' in other_page and ADVICE not in other_page
+    assert ADVICE in alice.get('/dashboard?semester=%d' % w.sem).text
+
+
+def test_limit_expires_after_one_minute(graded_world, monkeypatch):
+    w = graded_world
+    provider = Provider('ok', 'ok')
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    ask(alice, w.sem)
+    assert 'Wait one minute' in ask(alice, w.sem)[1] and len(provider.calls) == 1
+    with app.db() as c:                                      # pretend the success happened 61 seconds ago
+        c.execute('UPDATE student_coach_requests SET finished_at=finished_at-61, created_at=created_at-61')
+    assert ADVICE in ask(alice, w.sem)[1] and len(provider.calls) == 2
+
+
+def test_parallel_requests_of_one_student_call_the_provider_once(graded_world, monkeypatch):
+    w = graded_world
+    started, release = threading.Event(), threading.Event()
+    calls = []
+
+    def slow_provider(url, *, headers, json, timeout):
+        calls.append(json)
+        started.set()
+        assert release.wait(10)
+        return ok_response()
+
+    monkeypatch.setattr(httpx, 'post', slow_provider)
+    first, second = Session('alice@test.io'), Session('alice@test.io')
+    results = {}
+
+    def run_first():
+        results['first'] = first.post('/dashboard?semester=%d' % w.sem)
+
+    thread = threading.Thread(target=run_first)
+    thread.start()
+    assert started.wait(10), 'first request never reached the provider'
+    # While the first request waits for the provider, its reservation is committed and visible as 'pending'.
+    assert q1('SELECT status FROM student_coach_requests')['status'] == 'pending'
+    location, page = ask(second, w.sem)                      # parallel request of the same student
+    assert 'Your previous request is still running.' in page
+    # Another student is not blocked by Alice's reservation.
+    bob_calls_before = len(calls)
+    bob_thread = threading.Thread(target=lambda: results.__setitem__('bob', Session('bob@test.io').post('/dashboard?semester=%d' % w.sem)))
+    bob_thread.start()
+    time.sleep(0.5)
+    release.set()
+    thread.join(10)
+    bob_thread.join(10)
+    assert results['first'].status_code == 303 and results['bob'].status_code == 303
+    assert len(calls) == bob_calls_before + 1 == 2           # Alice once, Bob once
+    statuses = {r['student_id']: r['status'] for r in q('SELECT student_id, status FROM student_coach_requests')}
+    assert statuses == {w.s1: 'succeeded', w.s2: 'succeeded'}
+    assert ADVICE in first.get(results['first'].headers['location']).text
+
+
+def test_finishing_releases_only_its_own_reservation(graded_world):
+    w = graded_world
+    with app.db() as c:
+        mine = app.reserve_coach_request(c, w.s1, w.sem, ['Mathematics'])
+        other = app.reserve_coach_request(c, w.s2, w.sem, ['Mathematics'])
+    assert mine[0] == '' and other[0] == ''
+    with app.db() as c:
+        # Wrong student for the id: nothing is finished.
+        assert app.finish_coach_request(c, other[1], w.s1, 'succeeded', 'x') is None
+        assert app.finish_coach_request(c, mine[1], w.s1, 'failed', '') is not None
+        # A finished reservation cannot be finished again (e.g. by a late duplicate).
+        assert app.finish_coach_request(c, mine[1], w.s1, 'succeeded', 'late') is None
+    rows = {r['id']: r for r in q('SELECT * FROM student_coach_requests')}
+    assert rows[mine[1]]['status'] == 'failed' and rows[mine[1]]['advice'] == ''
+    assert rows[other[1]]['status'] == 'pending'             # Bob's reservation is untouched
+    with app.db() as c:
+        assert app.reserve_coach_request(c, w.s2, w.sem, [])[0] == 'busy'
+        assert app.reserve_coach_request(c, w.s1, w.sem, [])[0] == ''   # Alice's failure does not block her
+        # A reservation left by a crashed worker stops blocking after COACH_PENDING_SECONDS.
+        c.execute('UPDATE student_coach_requests SET created_at=created_at-%s WHERE id=%s',
+                  (app.COACH_PENDING_SECONDS + 1, other[1]))
+        assert app.reserve_coach_request(c, w.s2, w.sem, [])[0] == ''
+
+
+def test_denials_stay_403_and_never_call_the_provider(graded_world, monkeypatch):
+    w = graded_world
+    provider = Provider()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    assert alice.post('/dashboard', {'csrf_token': 'forged'}).status_code == 403
+    for email in ('john@test.io', 'parent@test.io', 'admin@test.io'):
+        assert Session(email).post('/dashboard?semester=%d' % w.sem).status_code == 403
+    assert provider.calls == [] and q('SELECT * FROM student_coach_requests') == []
+
+
+def test_deleting_a_student_removes_their_assistant_requests(graded_world, monkeypatch):
+    w = graded_world
+    monkeypatch.setattr(httpx, 'post', Provider('ok'))
+    ask(Session('alice@test.io'), w.sem)
+    page = w.admin.get('/admin/users/%d/delete' % w.s1).text
+    assert 'AI study assistant requests' in page
+    import re
+    fp = re.search(r'name="fingerprint" value="([^"]+)"', page).group(1)
+    assert w.admin.submit('/admin/users/delete', {'target_id': w.s1, 'fingerprint': fp, 'confirm': 'delete'},
+                          referer='/admin/users')[3]
+    assert q('SELECT * FROM student_coach_requests WHERE student_id=%s', (w.s1,)) == []
