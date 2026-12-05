@@ -7,14 +7,16 @@ Run against a SEPARATE disposable database, never the one in .env:
 Every test starts from empty tables in that database.
 """
 import io
+import re
 import zipfile
 
 import pytest
+from fastapi.testclient import TestClient
 
 import app
 import academic
 from helpers import (check_safe_test_database, drop_all_tables, truncate_all, make_user, link_parent, q, q1,
-                     Session, ids, TEST_DB)
+                     Session, csrf_of, ids, TEST_DB)
 
 
 @pytest.fixture(scope='module', autouse=True)
@@ -480,17 +482,99 @@ def test_teacher_replacement_keeps_grades_and_revokes_former_teacher():
     assert q1('SELECT teacher_id FROM course_offerings')['teacher_id'] == w.t1
 
 
+def test_existing_parent_accepts_second_child_invitation():
+    w = World()
+    student = Session('bob@test.io')
+    invite = student.post('/invite')
+    assert invite.status_code == 200
+    code = re.search(r'id="invite-code">(ST-[^<]+)', invite.text)[1]
+    parent = Session('parent@test.io')
+    other_parent = Session('other.parent@test.io')
+    assert student.post('/invite/accept', {'invite_code': code}).status_code == 403
+    assert parent.post('/invite/accept', {'invite_code': code, 'csrf_token': 'invalid'}).status_code == 403
+    assert parent.submit('/invite/accept', {'invite_code': code})[3] == 'Student linked successfully.'
+    assert q1('SELECT used_by FROM invites')['used_by'] == w.p1
+    assert parent.submit('/invite/accept', {'invite_code': code})[2] == 'Invalid or expired student invitation.'
+    assert other_parent.submit('/invite/accept', {'invite_code': code})[2] == 'Invalid or expired student invitation.'
+    assert len(q('SELECT * FROM parent_links WHERE parent_id=%s', (w.p1,))) == 2
+    assert parent.get('/academic/parent?child=%s' % w.s2).url.path == '/academic/parent/%s' % w.s2
+
+    with app.db() as conn:
+        conn.execute('UPDATE invites SET used_by=NULL')
+    assert parent.submit('/invite/accept', {'invite_code': code})[3] == 'This student is already linked.'
+    assert q1('SELECT used_by FROM invites')['used_by'] is None
+    with app.db() as conn:
+        conn.execute('UPDATE invites SET expires_at=%s', (app.now() - 1,))
+    assert other_parent.submit('/invite/accept', {'invite_code': code})[2] == 'Invalid or expired student invitation.'
+    with app.db() as conn:
+        conn.execute('UPDATE invites SET expires_at=%s, revoked=TRUE', (app.now() + 3600,))
+    assert other_parent.submit('/invite/accept', {'invite_code': code})[2] == 'Invalid or expired student invitation.'
+
+
+def test_email_steps_preserve_plus_alias(monkeypatch):
+    sent = []
+    monkeypatch.setattr(app, 'send_mail', lambda to, subject, body: sent.append((to, body)))
+    client = TestClient(app.app)
+    email = 'teacher+algebra@test.io'
+    csrf = csrf_of(client.get('/register').text)
+    form = {'full_name': 'Algebra Teacher', 'email': email,
+            'password': 'password123', 'role': 'teacher', 'csrf_token': csrf}
+    verify = client.post('/register', data=form)
+    assert verify.url.params['email'] == email
+    assert 'value="teacher+algebra@test.io"' in verify.text
+    code = sent[-1][1].splitlines()[0].rsplit(' ', 1)[1]
+    approval = client.post('/verify', data={'email': email, 'code': code, 'csrf_token': csrf})
+    assert approval.url.path == '/teacher-approval' and approval.url.params['email'] == email
+    reset = client.post('/forgot', data={'email': email, 'csrf_token': csrf})
+    assert reset.url.path == '/reset' and reset.url.params['email'] == email
+    assert 'value="teacher+algebra@test.io"' in reset.text
+
+
+def test_parent_grade_history_filters_by_subject_and_semester():
+    w = World()
+    assert w.admin.submit('/academic/subject', {'code': 'PHY101', 'name': 'Physics'})[3]
+    physics = ids('subjects')[-1]
+    assert w.admin.submit('/academic/semester', {'label': 'Spring 2027', 'start_date': '2027-01-01',
+                                               'end_date': '2027-05-01', 'activate': '1'})[3]
+    spring = ids('semesters')[-1]
+    t = Session('john@test.io')
+    samples = [
+        (w.offering, 'Mathematics fall revision'),
+        (w.assign(physics, w.g1, w.t1), 'Physics fall revision'),
+        (w.assign(w.sub, w.g1, w.t1, semester=spring), 'Mathematics spring revision'),
+    ]
+    for offering, title in samples:
+        aid = w.approved_assessment(t, offering=offering, title=title)
+        assert t.submit('/academic/grades', {'assessment_id': aid, 'student_id': [w.s1], 'score': ['60']})[3]
+        grade = grade_of(aid, w.s1)
+        assert t.submit('/academic/grade/edit', {'grade_id': grade['id'], 'version': grade['version'],
+                                                'score': '70'})[3]
+
+    parent = Session('parent@test.io')
+    base = '/academic/parent/%s?tab=history' % w.s1
+    for semester, subject, expected in [(w.sem, w.sub, samples[0][1]), (w.sem, physics, samples[1][1]),
+                                         (spring, w.sub, samples[2][1])]:
+        page = parent.get('%s&semester=%s&subject=%s' % (base, semester, subject)).text
+        assert [title for _, title in samples if title in page] == [expected]
+
+
 def test_student_transfer_preserves_history():
     w = World()
     w.assign(w.sub, w.g2, w.t2)
     t = Session('john@test.io')
     aid = w.approved_assessment(t)
     t.submit('/academic/grades', {'assessment_id': aid, 'student_id': [w.s1, w.s2], 'score': ['66', '55']})
+    final = w.approved_assessment(t, title='Final Exam', category='final')
+    assert t.submit('/academic/grades', {'assessment_id': final, 'student_id': [w.s1, w.s2], 'score': ['70', '75']})[3]
     w.admin.submit('/academic/group/member', {'student_id': w.s1, 'group_id': w.g2})
     alice = Session('alice@test.io')
     hist = alice.get('/academic/my-grade-history').text
     assert '66' in hist and 'SE-2401' in hist
     assert 'SE-2402' in alice.get('/academic').text
+    for tab in ('prefinal', 'final'):
+        counts = t.get('/academic/offering/%d?tab=%s' % (w.offering, tab)).text
+        assert '>1 / 1<' in counts and '>2 / 1<' not in counts
+        assert 'data-set-expected_grades="2"' in counts
     # Old course still opens read-only for her own grades.
     assert '66' in alice.get('/academic/offering/%d?tab=grades' % w.offering).text
     # Teacher sees her as a former member; cannot add new grades for her.
