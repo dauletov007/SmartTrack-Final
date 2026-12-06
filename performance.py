@@ -194,11 +194,53 @@ OFFERING_COLUMNS = '''o.id, o.status, o.group_id, o.group_code_snapshot, o.semes
 OFFERING_FROM = '''FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id
     JOIN semesters s ON s.id=o.semester_id LEFT JOIN users t ON t.id=o.teacher_id'''
 
-# A student "takes" a course offering when they are currently in its group (active course) or have any
-# grade or attendance record in it (history survives transfers, archived courses and deleted groups).
+def enrolled_sql(student, o='o'):
+    """SQL condition: the student (an SQL expression such as 'u.id' or '%(sid)s') is currently on the roster of
+    offering alias `o`.
+
+    Roster rule (the single definition used by gradebook, attendance, student, parent, admin views and reports):
+      * an active individual enrollment (course_enrollments) in this offering, or
+      * current membership of the offering's academic group (the default bulk roster), unless the student has an
+        active individual enrollment in another offering of the same subject in the same semester (they were placed
+        in another group's section for that one subject).
+    """
+    return ("(EXISTS (SELECT 1 FROM course_enrollments e WHERE e.offering_id={o}.id AND e.student_id={s} "
+            "AND e.status='active') "
+            "OR (EXISTS (SELECT 1 FROM group_memberships m WHERE m.student_id={s} AND m.group_id={o}.group_id "
+            "AND m.until_at IS NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM course_enrollments e WHERE e.student_id={s} AND e.status='active' "
+            "AND e.subject_id={o}.subject_id AND e.semester_id={o}.semester_id AND e.offering_id<>{o}.id)))"
+            ).format(o=o, s=student)
+
+
+def roster_count_sql(o='o'):
+    """SQL expression: number of active (not blocked) students currently on the roster of offering alias `o`."""
+    return "(SELECT COUNT(*) FROM users ru WHERE ru.role='student' AND NOT ru.blocked AND %s)" % enrolled_sql('ru.id', o)
+
+
+def offering_roster(c, offering_id):
+    """Current roster of one offering: active students, how they are enrolled (enrollment_id is set for an individual
+    enrollment) and their own academic group, which can differ from the section's group."""
+    return c.execute('''SELECT u.id, u.email, u.full_name,
+            (SELECT e.id FROM course_enrollments e WHERE e.offering_id=o.id AND e.student_id=u.id
+               AND e.status='active') enrollment_id,
+            (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
+               WHERE m.student_id=u.id AND m.until_at IS NULL) home_group
+        FROM course_offerings o JOIN users u ON u.role='student' AND NOT u.blocked
+        WHERE o.id=%(oid)s AND ''' + enrolled_sql('u.id') + ' ORDER BY u.full_name, u.id',
+                     {'oid': offering_id}).fetchall()
+
+
+def on_roster(c, offering_id, student_id):
+    return c.execute("SELECT 1 FROM course_offerings o JOIN users u ON u.id=%(sid)s AND u.role='student' "
+                     "AND NOT u.blocked WHERE o.id=%(oid)s AND " + enrolled_sql('%(sid)s'),
+                     {'oid': offering_id, 'sid': student_id}).fetchone() is not None
+
+
+# A student "takes" a course offering when they are currently on its roster (active course; see enrolled_sql) or have
+# any grade or attendance record in it (history survives transfers, enrollment changes, archived courses, deleted groups).
 STUDENT_OFFERING_RULE = '''(
-    (o.status='active' AND sub.archived_at IS NULL AND EXISTS (SELECT 1 FROM group_memberships m
-        WHERE m.student_id=%(sid)s AND m.group_id=o.group_id AND m.until_at IS NULL))
+    (o.status='active' AND sub.archived_at IS NULL AND ''' + enrolled_sql('%(sid)s') + ''')
     OR EXISTS (SELECT 1 FROM grades g JOIN assessments a ON a.id=g.assessment_id
         WHERE a.offering_id=o.id AND g.student_id=%(sid)s)
     OR EXISTS (SELECT 1 FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
@@ -332,9 +374,12 @@ def group_offerings(c, group_id, semester_id=None, teacher_id=None):
 
 
 def group_students(c, group_id, offering_ids):
-    """Current members of the group plus anyone with grades/attendance in these offerings (e.g. transferred later)."""
+    """Current members of the group, students individually enrolled in these offerings, and anyone with
+    grades/attendance in them (e.g. transferred later)."""
     return c.execute('''SELECT DISTINCT u.id, u.full_name, u.email FROM users u WHERE u.role='student' AND (
             EXISTS (SELECT 1 FROM group_memberships m WHERE m.student_id=u.id AND m.group_id=%(gid)s AND m.until_at IS NULL)
+            OR EXISTS (SELECT 1 FROM course_enrollments e WHERE e.student_id=u.id AND e.status='active'
+                       AND e.offering_id=ANY(%(ids)s))
             OR EXISTS (SELECT 1 FROM grades g JOIN assessments a ON a.id=g.assessment_id
                        WHERE g.student_id=u.id AND a.offering_id=ANY(%(ids)s))
             OR EXISTS (SELECT 1 FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
@@ -345,8 +390,16 @@ def group_students(c, group_id, offering_ids):
 def group_summary(c, group_id, offerings):
     """Group average = mean of course averages; course average = mean of the students' course percentages in that course
     (final grade or provisional weighted percentage; students without graded work are skipped). Attendance = pooled Present / (Present + Absent) over all students."""
-    students = group_students(c, group_id, [o['id'] for o in offerings])
-    records = [(s, build_record(c, s['id'], offerings)) for s in students]
+    ids = [o['id'] for o in offerings]
+    students = group_students(c, group_id, ids)
+    records = []
+    for s in students:
+        # Only the sections this student takes (a student moved to another group's section for one subject is not
+        # counted with an empty course here).
+        taken = {r['id'] for r in c.execute('SELECT o.id FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id '
+                                            'WHERE o.id=ANY(%(ids)s) AND ' + STUDENT_OFFERING_RULE,
+                                            {'ids': ids or [0], 'sid': s['id']}).fetchall()}
+        records.append((s, build_record(c, s['id'], [o for o in offerings if o['id'] in taken])))
     course_avgs = []
     for o in offerings:
         avgs = [cr['average'] for _, rec in records for cr in rec['courses'] if cr['offering']['id'] == o['id']]

@@ -649,7 +649,9 @@ def check_schema():
             ok=c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='status'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='attendance_records'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='weight'").fetchone() and \
-               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='student_coach_requests'").fetchone()
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='student_coach_requests'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='course_enrollments'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='subjects' AND column_name='contact_hours'").fetchone()
         if not ok:
             logger.error('SmartTrack database schema is out of date. Back up the database, then run: /usr/bin/python3 app.py init-db')
             print('\n*** SmartTrack: database schema is out of date. Back up, then run: /usr/bin/python3 app.py init-db ***\n',flush=True)

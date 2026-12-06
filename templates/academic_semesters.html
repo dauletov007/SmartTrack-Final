@@ -3,22 +3,37 @@
 {% macro act(s, value, label, cls='btn sm', confirm='', icon_name='') -%}
 <form method="post" action="/academic/semester/status" {% if confirm %}data-confirm="{{confirm}}" data-confirm-label="{{label}}" {% if value!='closed' %}data-confirm-safe{% endif %}{% endif %}>{{ ui.csrf_input() }}<input type="hidden" name="semester_id" value="{{s.id}}"><input type="hidden" name="status" value="{{value}}"><button class="{{cls}}">{% if icon_name %}{{ ui.icon(icon_name) }}{% endif %}{{label}}</button></form>
 {%- endmacro %}
+{% macro calendar_fields(prefix, s=None) -%}
+<div class="form-row">
+  <div class="field"><label for="{{prefix}}-term">Term</label><select id="{{prefix}}-term" name="term">{% if s and not s.term %}<option value="" selected>Not set</option>{% endif %}{% for v,l in terms.items() %}<option value="{{v}}" {{'selected' if (s and s.term==v) or (not s and v=='autumn')}}>{{l}}</option>{% endfor %}</select></div>
+  <div class="field"><label for="{{prefix}}-start">Start date<span class="req">*</span></label><input id="{{prefix}}-start" name="start_date" type="date" value="{{ (s.start_date if s else autumn_start).isoformat() }}" required><span class="hint">Autumn: 1 September</span></div>
+  <div class="field"><label for="{{prefix}}-weeks">Teaching weeks</label><input id="{{prefix}}-weeks" name="teaching_weeks" type="number" min="1" max="30" value="{{ (s.teaching_weeks or '') if s else default_weeks }}" placeholder="{{default_weeks}}"></div>
+</div>
+<div class="form-row">
+  <div class="field"><label for="{{prefix}}-exs">Final exams from</label><input id="{{prefix}}-exs" name="exam_start" type="date" value="{{ s.exam_start.isoformat() if s and s.exam_start else '' }}"></div>
+  <div class="field"><label for="{{prefix}}-exe">Final exams to</label><input id="{{prefix}}-exe" name="exam_end" type="date" value="{{ s.exam_end.isoformat() if s and s.exam_end else '' }}"></div>
+  <div class="field"><label for="{{prefix}}-end">Semester end <span class="opt">(optional)</span></label><input id="{{prefix}}-end" name="end_date" type="date" value="{{ s.end_date.isoformat() if s else '' }}"><span class="hint">Empty: end of exams or teaching</span></div>
+</div>
+{%- endmacro %}
 {% block page %}
 <div class="page-head">
-  <div><h1 class="page-title">Semesters</h1><p class="page-sub">Grades can be entered only while a semester is open.</p></div>
+  <div><h1 class="page-title">Semesters</h1><p class="page-sub">Teaching weeks and the final exam period are kept separate. Grades can be entered only while a semester is open.</p></div>
   <div class="page-actions"><button class="btn primary" type="button" data-open="dlg-semester">{{ ui.icon('plus') }}Create semester</button></div>
 </div>
 <div class="stack">
 <section class="card">
   {% if rows %}<div class="table-wrap"><table class="table">
-    <thead><tr><th>Semester</th><th>Academic year</th><th>Start</th><th>End</th><th>Status</th><th class="num">Courses</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead>
+    <thead><tr><th>Semester</th><th>Academic year</th><th>Teaching weeks</th><th>Final exams</th><th>Ends</th><th>Status</th><th class="num">Courses</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>{% for s in rows %}<tr>
       <td><span class="strong">{{s.label}}</span>{% if s.is_current %} {{ ui.status('current','current') }}{% endif %}</td>
       <td class="muted">{% if s.start_date.month >= 8 %}{{s.start_date.year}}–{{s.start_date.year + 1}}{% else %}{{s.start_date.year - 1}}–{{s.start_date.year}}{% endif %}</td>
-      <td class="nowrap">{{s.start_date.strftime('%d %b %Y')}}</td><td class="nowrap">{{s.end_date.strftime('%d %b %Y')}}</td>
+      <td class="nowrap">{% if s.cal.complete %}{{s.start_date.strftime('%d %b')}} – {{s.cal.teaching_end.strftime('%d %b %Y')}}<span class="sub">{{s.cal.weeks}} weeks{{ ' · ' ~ s.cal.term if s.cal.term }}</span>{% else %}{{s.start_date.strftime('%d %b %Y')}} {{ ui.status('pending','calendar not set') }}{% endif %}</td>
+      <td class="nowrap">{% if s.exam_start %}{{s.exam_start.strftime('%d %b')}} – {{s.exam_end.strftime('%d %b %Y')}}{% else %}<span class="muted">—</span>{% endif %}</td>
+      <td class="nowrap">{{s.end_date.strftime('%d %b %Y')}}</td>
       <td>{{ ui.semester_badge(s.status) }}{% if s.closed_at %}<span class="sub">closed {{s.closed_at|dt}}</span>{% endif %}</td>
       <td class="num">{{s.courses}}</td>
       <td><div class="actions">
+        {% if s.status!='closed' %}<button class="btn ghost sm icon-only" type="button" data-open="dlg-semester-{{s.id}}" title="Edit calendar" aria-label="Edit calendar of {{s.label}}">{{ ui.icon('edit') }}</button>{% endif %}
         {% if s.status=='draft' %}{{ act(s,'active','Activate','btn primary sm','','check') }}{% endif %}
         {% if s.status=='active' %}{{ act(s,'closed','Close','btn sm','Close ' ~ s.label ~ '? Grades become read-only until it is reopened.','lock') }}{% endif %}
         {% if s.status=='closed' %}{{ act(s,'active','Reopen','btn sm','Reopen ' ~ s.label ~ '? Teachers can edit its grades again. This is recorded in the activity log.','lock-open') }}{% endif %}
@@ -34,15 +49,25 @@
 </div>
 {% endblock %}
 {% block dialogs %}
+{% for s in rows if s.status!='closed' %}
+<dialog class="modal" id="dlg-semester-{{s.id}}" aria-labelledby="dlg-sem-{{s.id}}-title">
+  <form method="post" action="/academic/semester/update">{{ ui.csrf_input() }}<input type="hidden" name="semester_id" value="{{s.id}}">
+    <div class="modal-head"><h2 class="modal-title" id="dlg-sem-{{s.id}}-title">Edit {{s.label}}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
+    <div class="modal-body form">
+      <div class="field"><label for="ss{{s.id}}-label">Name<span class="req">*</span></label><input id="ss{{s.id}}-label" name="label" value="{{s.label}}" maxlength="80" required></div>
+      {{ calendar_fields('ss' ~ s.id, s) }}
+      {% if not s.cal.complete %}<p class="hint">This semester was created before teaching weeks existed. Enter its actual calendar; nothing is filled in automatically.</p>{% endif %}
+    </div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Save calendar</button></div>
+  </form>
+</dialog>
+{% endfor %}
 <dialog class="modal" id="dlg-semester" aria-labelledby="dlg-sem-title">
   <form method="post" action="/academic/semester" id="form-semester" data-persist>{{ ui.csrf_input() }}
     <div class="modal-head"><h2 class="modal-title" id="dlg-sem-title">Create semester</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
     <div class="modal-body form">
-      <div class="field"><label for="se-label">Name<span class="req">*</span></label><input id="se-label" name="label" placeholder="Fall 2026" maxlength="80" required></div>
-      <div class="form-row">
-        <div class="field"><label for="se-start">Start date<span class="req">*</span></label><input id="se-start" name="start_date" type="date" required></div>
-        <div class="field"><label for="se-end">End date<span class="req">*</span></label><input id="se-end" name="end_date" type="date" required></div>
-      </div>
+      <div class="field"><label for="se-label">Name<span class="req">*</span></label><input id="se-label" name="label" placeholder="Autumn {{autumn_start.year}}" maxlength="80" required></div>
+      {{ calendar_fields('se') }}
       <label class="check"><input type="checkbox" name="activate" value="1" checked> Open for grading now</label>
     </div>
     <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Create semester</button></div>

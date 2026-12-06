@@ -60,15 +60,17 @@
     <span class="grow"></span><button class="btn sm" type="button" data-open="dlg-subject">{{ ui.icon('plus') }}New subject</button>
   </form>
   {% set list_subjects = subjects|rejectattr('archived_at')|list %}
+  {% set incomplete = list_subjects|selectattr('credits','none')|list + list_subjects|rejectattr('credits','none')|selectattr('contact_hours','none')|list %}
+  {% if incomplete %}<div class="banner">{{ ui.icon('info') }}<span>{{incomplete|length}} subject{{'s' if incomplete|length != 1}} without credits or planned contact hours: {{ incomplete|map(attribute='code')|join(', ') }}. Use Edit to fill them in.</span></div>{% endif %}
   {% if list_subjects %}<div class="table-wrap" id="subjects"><table class="table" id="subjects-table">
-    <thead><tr><th>Code</th><th>Subject</th><th>Description</th><th class="num">Courses</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead>
+    <thead><tr><th>Code</th><th>Subject</th><th class="num">Credits</th><th class="num">Contact hours</th><th>Description</th><th class="num">Courses</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead>
     <tbody>{% for s in list_subjects %}{% set n = rows|selectattr('code','equalto',s.code)|list|length %}<tr data-row>
-      <td><span class="code">{{s.code}}</span></td><td class="strong">{{s.name}}</td><td class="muted small">{{s.description|truncate(70) or '—'}}</td><td class="num">{{n}}</td>
+      <td><span class="code">{{s.code}}</span></td><td class="strong">{{s.name}}</td><td class="num">{{ s.credits|num if s.credits is not none else ui.status('pending','not set') }}</td><td class="num">{{ (s.contact_hours|num ~ ' h') if s.contact_hours is not none else ui.status('pending','not set') }}</td><td class="muted small">{{s.description|truncate(60) or '—'}}</td><td class="num">{{n}}</td>
       <td><div class="actions">
-        <button class="btn sm" type="button" data-open="dlg-edit-subject" data-set-subject_id="{{s.id}}" data-set-code="{{s.code}}" data-set-name="{{s.name}}" data-set-description="{{s.description}}">{{ ui.icon('edit') }}Edit</button>
+        <button class="btn sm" type="button" data-open="dlg-edit-subject" data-set-subject_id="{{s.id}}" data-set-code="{{s.code}}" data-set-name="{{s.name}}" data-set-description="{{s.description}}" data-set-credits="{{s.credits|num if s.credits is not none else ''}}" data-set-contact_hours="{{s.contact_hours|num if s.contact_hours is not none else ''}}">{{ ui.icon('edit') }}Edit</button>
         <form method="post" action="/academic/subject/archive" data-confirm="Archive {{s.code}}? It can no longer be assigned. Existing grades are kept." data-confirm-label="Archive">{{ ui.csrf_input() }}<input type="hidden" name="subject_id" value="{{s.id}}"><input type="hidden" name="restore" value="false"><button class="btn ghost sm">{{ ui.icon('archive') }}Archive</button></form>
       </div></td></tr>{% endfor %}
-      <tr data-no-match hidden><td colspan="5" class="empty-cell">{{ ui.empty('No matching subjects', '', 'search') }}</td></tr></tbody></table></div>
+      <tr data-no-match hidden><td colspan="7" class="empty-cell">{{ ui.empty('No matching subjects', '', 'search') }}</td></tr></tbody></table></div>
   {% elif f.sq %}{{ ui.empty('No matching subjects', 'Try a different search.', 'search', ('Clear search','/academic/courses?tab=subjects')) }}
   {% else %}<div id="subjects">{{ ui.empty('No subjects yet', 'Create a subject such as MATH101 — Calculus I. One subject can be reused in many semesters.', 'layers', 'New subject', 'dlg-subject') }}</div>{% endif %}
 </section>
@@ -99,6 +101,12 @@
 
 {% block dialogs %}
 {% set d = subject_draft or {} %}
+{% macro credit_fields(prefix, v) -%}
+<div class="form-row">
+  <div class="field"><label for="{{prefix}}-credits">Credits</label><input id="{{prefix}}-credits" name="credits" inputmode="decimal" maxlength="5" placeholder="e.g. 5" value="{{v.credits|default('')}}"><span class="hint">Academic credits, not class hours</span></div>
+  <div class="field"><label for="{{prefix}}-hours">Planned contact hours</label><input id="{{prefix}}-hours" name="contact_hours" inputmode="decimal" maxlength="7" placeholder="e.g. 45" value="{{v.contact_hours|default('')}}"><span class="hint">Scheduled class time per semester</span></div>
+</div>
+{%- endmacro %}
 <dialog class="modal" id="dlg-assign" aria-labelledby="dlg-assign-title" {% if request and request.query_params.get('assign') %}data-autoopen{% endif %}>
   <form method="post" action="/academic/offering" id="form-assign" data-persist>{{ ui.csrf_input() }}
     <div class="modal-head"><h2 class="modal-title" id="dlg-assign-title">Assign course</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
@@ -129,6 +137,7 @@
         <div class="field"><label for="sb-code">Code<span class="req">*</span></label><input id="sb-code" name="code" placeholder="MATH101" maxlength="32" required value="{{d.code|default('') if not d.id|default(0)}}"><span class="hint">Letters, digits, - _ . +</span></div>
         <div class="field"><label for="sb-name">Name<span class="req">*</span></label><input id="sb-name" name="name" placeholder="Calculus I" maxlength="120" required value="{{d.name|default('') if not d.id|default(0)}}"></div>
       </div>
+      {{ credit_fields('sb', d if not d.id|default(0) else {}) }}
       <div class="field"><label for="sb-desc">Description <span class="opt">(optional)</span></label><textarea id="sb-desc" name="description" maxlength="2000" rows="3">{{d.description|default('') if not d.id|default(0)}}</textarea></div>
     </div>
     <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Create subject</button></div>
@@ -143,6 +152,7 @@
         <div class="field"><label for="es-code">Code<span class="req">*</span></label><input id="es-code" name="code" maxlength="32" required value="{{d.code|default('') if d.id|default(0)}}"></div>
         <div class="field"><label for="es-name">Name<span class="req">*</span></label><input id="es-name" name="name" maxlength="120" required value="{{d.name|default('') if d.id|default(0)}}"></div>
       </div>
+      {{ credit_fields('es', d if d.id|default(0) else {}) }}
       <div class="field"><label for="es-desc">Description <span class="opt">(optional)</span></label><textarea id="es-desc" name="description" maxlength="2000" rows="3">{{d.description|default('') if d.id|default(0)}}</textarea></div>
     </div>
     <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Save changes</button></div>

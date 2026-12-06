@@ -53,6 +53,9 @@ POLICY = {
     ('attendance_records', 'updated_by'): 'detach',
     ('attendance_revisions', 'editor_id'): 'detach',
     ('student_coach_requests', 'student_id'): 'owned',
+    ('course_enrollments', 'student_id'): 'owned',
+    ('course_enrollments', 'created_by'): 'detach',
+    ('course_enrollments', 'ended_by'): 'detach',
 }
 
 # Human-readable labels for the confirmation summary.
@@ -68,6 +71,7 @@ OWNED_LABELS = [
     ('attendance', 'Own attendance records'),
     ('attendance_revisions', 'Revision history of own attendance'),
     ('coach_requests', 'AI study assistant requests'),
+    ('enrollments', 'Individual course enrollments'),
 ]
 DETACH_LABELS = [
     ('past_courses', 'Past courses taught (kept; they will show "No teacher")'),
@@ -139,6 +143,7 @@ def deletion_plan(c, target, actor_id):
         'attendance_revisions': _n(c, '''SELECT COUNT(*) n FROM attendance_revisions v JOIN attendance_records r ON r.id=v.record_id
                                         WHERE r.student_id=%(uid)s''', p),
         'coach_requests': _n(c, 'SELECT COUNT(*) n FROM student_coach_requests WHERE student_id=%(uid)s', p),
+        'enrollments': _n(c, 'SELECT COUNT(*) n FROM course_enrollments WHERE student_id=%(uid)s', p),
     }
     detach = {
         'past_courses': _n(c, 'SELECT COUNT(*) n FROM course_offerings WHERE teacher_id=%(uid)s', p),
@@ -176,6 +181,7 @@ def delete_user(c, uid):
                  (SELECT id FROM attendance_records WHERE student_id=%(uid)s)''', p)
     c.execute('DELETE FROM attendance_records WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM student_coach_requests WHERE student_id=%(uid)s', p)
+    c.execute('DELETE FROM course_enrollments WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM group_join_requests WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM group_memberships WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM parent_links WHERE parent_id=%(uid)s OR student_id=%(uid)s', p)

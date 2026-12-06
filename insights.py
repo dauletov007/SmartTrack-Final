@@ -27,12 +27,8 @@ def install_insights(app, db, view, require, guard, now, audit, go):
         except ValueError:
             return None
 
-    def roster(c, group_id):
-        if not group_id:
-            return []
-        return c.execute('''SELECT u.id, u.full_name, u.email FROM group_memberships m JOIN users u ON u.id=m.student_id
-            WHERE m.group_id=%s AND m.until_at IS NULL AND u.role='student' AND NOT u.blocked
-            ORDER BY u.full_name, u.id''', (group_id,)).fetchall()
+    def roster(c, offering_id):
+        return perf.offering_roster(c, offering_id)
 
     # ------------------------------------------------------------------ US13: record / edit attendance
     @app.post('/academic/attendance')
@@ -74,7 +70,7 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 raise FormError(400, 'Each student can appear only once.', back)
             if any(s not in perf.ATTENDANCE_STATUSES for s in status):
                 raise FormError(400, 'Only Present, Absent or Excused are allowed — choose one for every student.', back)
-            on_roster = {s['id'] for s in roster(c, o['group_id'])}
+            on_roster = {s['id'] for s in roster(c, offering_id)}
             if any(sid not in on_roster for sid in student_id):
                 raise HTTPException(403, 'Student is not on this course roster.')
             t = now()
@@ -114,7 +110,7 @@ def install_insights(app, db, view, require, guard, now, audit, go):
         u = require(req, 'teacher')
         with db() as c:
             courses = c.execute('''SELECT o.id, o.status, sub.code, sub.name, s.label, s.status semester_status, o.group_code_snapshot,
-                (SELECT COUNT(*) FROM group_memberships m WHERE m.group_id=o.group_id AND m.until_at IS NULL) students,
+                ''' + perf.roster_count_sql() + ''' students,
                 (SELECT COUNT(*) FROM attendance_sessions ss WHERE ss.offering_id=o.id) lessons,
                 (SELECT MAX(ss.lesson_date) FROM attendance_sessions ss WHERE ss.offering_id=o.id) last_lesson,
                 (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id

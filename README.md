@@ -124,6 +124,22 @@ source start-env.sh
 /usr/bin/python3 app.py init-db
 ```
 
+## University calendar, credits and individual enrollment
+
+Migration `migrations/006_calendar_credits_enrollment.sql` (run through `app.py init-db`, additive and repeatable):
+
+- **Semesters** get a term (Autumn / Spring / Other), teaching weeks counted from the start date and a separate final
+  exam period. A new Autumn semester defaults to 1 September and 15 teaching weeks; **Semesters → Edit** sets the
+  actual dates. Semesters created earlier show "Calendar not set" until an admin fills them in; nothing is invented.
+  Dates that would exclude already recorded lessons are refused.
+- **Subjects** get academic credits and planned contact hours as two separate, optional values (credits are not class
+  hours). Existing subjects show "Not set" and a banner lists them until an admin edits them.
+- **Individual enrollment**: on a course's **Students** tab an admin can enroll a student from another group into that
+  section. The student keeps their academic group and other courses; for that subject they leave their own group's
+  section. One active enrollment per student, subject and semester (also enforced by a unique index); saving twice is
+  harmless. **Withdraw** ends it and keeps grades and attendance as history. The same roster rule
+  (`performance.enrolled_sql`) feeds the gradebook, attendance sheet, student, parent, dashboard and report views.
+
 ## Interface
 
 See `REDESIGN_UI.md` for the redesigned interface (sidebar per role, tabs, dialogs).
