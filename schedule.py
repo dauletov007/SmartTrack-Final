@@ -473,11 +473,6 @@ def semester_timetable(c, u, semester_id, student_id=None, today=None):
             'today_items': [x for x in sessions if x['is_today']]}
 
 
-def weeks_text(sl, ru=False):
-    pattern = {'all': '', 'odd': ' (нечётные)' if ru else ' (odd)', 'even': ' (чётные)' if ru else ' (even)'}[sl['week_pattern']]
-    return '%s %d–%d%s' % ('Недели' if ru else 'Weeks', sl['week_from'], sl['week_to'], pattern)
-
-
 def entry_block(o, cs, today=None):
     """Why attendance cannot be recorded or corrected for this class right now, or None."""
     today = today or date.today()
@@ -530,7 +525,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                     WHERE o.semester_id=%s AND o.status='active' ORDER BY sub.code, o.group_code_snapshot''', (chosen['id'],)).fetchall()
             table = semester_timetable(c, u, chosen['id']) if chosen else None
         return view(req, 'schedule_overview', heading='Schedule', semesters=semesters, sem=chosen, rows=rows, table=table,
-                    class_types=CLASS_TYPES, weeks_text=weeks_text)
+                    class_types=CLASS_TYPES)
 
     # ------------------------------------------------------------ admin: editor
     @app.get('/academic/schedule/{offering_id}')
@@ -797,7 +792,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
             sem = perf.pick_semester(c, semesters, semester)
             table = semester_timetable(c, u, sem['id'], student['id'] if student else None) if sem else None
         return view(req, 'my_schedule', heading='Schedule', semesters=semesters, sem=sem, table=table, kids=kids,
-                    student=student, class_types=CLASS_TYPES, weeks_text=weeks_text)
+                    student=student, class_types=CLASS_TYPES)
 
     # ------------------------------------------------- teacher: attendance of a class
     def session_context(c, cs):

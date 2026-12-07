@@ -18,5 +18,5 @@
     <td><div class="actions"><a class="btn sm" href="/academic/schedule/{{r.id}}">{{ ui.icon('calendar') }}Timetable</a></div></td></tr>{% endfor %}</tbody></table></div>
 {% else %}{{ ui.empty('No courses in this semester', 'Assign a subject to a group first, then build its timetable here.', 'book', ('Assign course','/academic/courses?assign=1')) }}{% endif %}
 </section>
-{% if table %}<div class="mt-18">{{ sc.timetable(table, 'admin', lang, class_types, weeks_text) }}</div>{% endif %}
+{% if table %}<div class="mt-18">{{ sc.timetable(table, 'admin', lang, class_types) }}</div>{% endif %}
 {% endblock %}

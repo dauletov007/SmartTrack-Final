@@ -36,7 +36,7 @@
 {%- endmacro %}
 
 {# Semester timetable (Schedule page). t = schedule.semester_timetable(). Each recurring class once, grouped by weekday. #}
-{% macro timetable(t, role, lang, class_types, weeks_text) -%}
+{% macro timetable(t, role, lang, class_types) -%}
 {% set ru = lang == 'ru' %}
 {% set ru_days = {'Monday':'Понедельник','Tuesday':'Вторник','Wednesday':'Среда','Thursday':'Четверг','Friday':'Пятница','Saturday':'Суббота','Sunday':'Воскресенье'} %}
 {% set ru_types = {'lecture':'Лекция','practice':'Практика','lab':'Лабораторная','seminar':'Семинар'} %}
@@ -49,7 +49,10 @@
       <li class="tt-slot">
         <span class="sched-time">{{x.start_time.strftime('%H:%M')}}<span class="sub">{{x.end_time.strftime('%H:%M')}}</span></span>
         <div class="grow"><div class="title">{{x.subject_name}} <span class="code">{{x.code}}</span></div>
-          <div class="desc">{{ 'Ауд.' if ru else 'Room' }} {{x.room}} · {{ ru_types[x.class_type] if ru else class_types[x.class_type] }} · {% if role in ('teacher','admin') %}{{ 'Группа' if ru else 'Group' }} {{x.group_code_snapshot}}{% endif %}{% if role == 'admin' %} · {% endif %}{% if role != 'teacher' %}{{x.teacher_name or ('Преподаватель не назначен' if ru else 'Teacher not assigned')}}{% endif %} · {{ weeks_text(x, ru) }}</div>
+          {% set bits = [('Ауд. ' if ru else 'Room ') ~ x.room, ru_types[x.class_type] if ru else class_types[x.class_type]] %}
+          {% if role in ('teacher','admin') %}{% set _ = bits.append(('Группа ' if ru else 'Group ') ~ x.group_code_snapshot) %}{% endif %}
+          {% if role != 'teacher' %}{% set _ = bits.append(x.teacher_name or ('Преподаватель не назначен' if ru else 'Teacher not assigned')) %}{% endif %}
+          <div class="desc">{{ bits|join(' · ') }}</div>
           {% if role == 'teacher' and x.dated %}<details class="tt-dates"><summary class="textlink small">{{ 'Даты занятий' if ru else 'Dated classes' }} ({{x.dated|length}})</summary>
             {{ dated_list(x.dated, lang) }}</details>{% endif %}</div>
       </li>{% endfor %}</ul></div>

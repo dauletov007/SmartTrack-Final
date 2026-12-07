@@ -13,6 +13,6 @@
 {% else %}
 {% if sem.is_current and user.role in ('teacher', 'student') %}<section class="card mb-18" id="today"><div class="card-head"><h2 class="card-title">{{ 'Сегодня' if ru else 'Today' }} <span class="count">{{table.today_items|length}}</span></h2><span class="small muted">{{table.today.strftime('%A, %d %B')}}</span></div>
   {% if table.today_items %}{{ sc.classes(table.today_items, user.role) }}{% else %}{{ ui.empty('Сегодня занятий нет' if ru else 'No classes today', '', 'calendar') }}{% endif %}</section>{% endif %}
-{{ sc.timetable(table, user.role, lang, class_types, weeks_text) }}
+{{ sc.timetable(table, user.role, lang, class_types) }}
 {% endif %}
 {% endblock %}

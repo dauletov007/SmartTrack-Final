@@ -58,8 +58,10 @@ def test_current_semester_is_default_and_each_recurring_class_is_shown_once(clea
     assert tt.index('Monday') < tt.index('Wednesday') and 'Tuesday' not in tt
     monday = tt.split('Monday')[1].split('Wednesday')[0]
     assert monday.index('09:00') < monday.index('13:00')
-    for text in ('Mathematics', 'MATH101', '09:00', '10:30', 'A-101', 'Lecture', 'Practice', 'Lab', 'B-1', 'Weeks 1–15 (odd)'):
+    for text in ('Mathematics', 'MATH101', '09:00', '10:30', 'A-101', 'Lecture', 'Practice', 'Lab', 'B-1'):
         assert text in tt, text
+    for text in ('(odd)', '(even)', 'Odd weeks', 'Even weeks', 'Weeks 1'):   # no odd/even week labels
+        assert text not in tt, text
 
 
 def test_semester_dropdown_switches_the_timetable(clean):
