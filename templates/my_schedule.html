@@ -1,12 +1,18 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_schedule.html' as sc %}
-{% set nav_active = 'schedule' %}{% set page_title = 'Schedule' %}
+{% set nav_active = 'schedule' %}{% set page_title = 'Schedule' %}{% set ru = lang == 'ru' %}
 {% block page %}
-<div class="page-head"><div><h1 class="page-title">Schedule</h1><p class="page-sub">Classes of your {{ 'courses' if user.role=='teacher' else 'enrolled courses' }}: subject, time, room and type.</p></div>
-  <div class="page-actions">
-    <a class="btn" href="/academic/my-schedule?week={{sched.prev.isoformat()}}">{{ ui.icon('back') }}Previous</a>
-    <a class="btn {{'primary' if not sched.is_current_week}}" href="/academic/my-schedule">This week</a>
-    <a class="btn" href="/academic/my-schedule?week={{sched.next.isoformat()}}">Next {{ ui.icon('chevron') }}</a></div></div>
-{% if sched.is_current_week %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">Today <span class="count">{{sched.today_items|length}}</span></h2><span class="small muted">{{sched.today.strftime('%A, %d %B')}}</span></div>
-  {% if sched.today_items %}{{ sc.classes(sched.today_items, user.role) }}{% else %}{{ ui.empty('No classes today', '', 'calendar') }}{% endif %}</section>{% endif %}
-{{ sc.week(sched, user.role) }}
+<div class="page-head"><div><h1 class="page-title">{{ 'Расписание' if ru else 'Schedule' }}</h1>
+  <p class="page-sub">{% if user.role == 'parent' and student %}{{ ('Расписание: ' if ru else 'Timetable of ') ~ student.full_name }}{% elif user.role == 'teacher' %}{{ 'Ваши занятия: предмет, время, аудитория и тип.' if ru else 'Your classes: subject, time, room and type.' }}{% else %}{{ 'Занятия ваших курсов: предмет, время, аудитория и тип.' if ru else 'Classes of your enrolled courses: subject, time, room and type.' }}{% endif %}</p></div></div>
+<form class="filters" method="get" action="/academic/my-schedule">
+  {% if kids|length > 1 %}<div class="field"><label for="ms-child">{{ 'Ребёнок' if ru else 'Child' }}</label><select id="ms-child" name="child" class="input" data-autosubmit>{% for k in kids %}<option value="{{k.id}}" {{'selected' if student and k.id == student.id}}>{{k.full_name}}</option>{% endfor %}</select></div>
+  {% elif student %}<input type="hidden" name="child" value="{{student.id}}">{% endif %}
+  <div class="field"><label for="ms-sem">{{ 'Семестр' if ru else 'Semester' }}</label><select id="ms-sem" name="semester" class="input" data-autosubmit {{'disabled' if not semesters}}>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if sem and s.id == sem.id}}>{{s.label}}{{ (' (текущий)' if ru else ' (current)') if s.is_current }}{{ (' – закрыт' if ru else ' – closed') if s.status == 'closed' }}</option>{% else %}<option>{{ 'Нет семестров' if ru else 'No semesters' }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn">{{ 'Показать' if ru else 'Show' }}</button></noscript>
+</form>
+{% if not sem %}<section class="card">{{ ui.empty('Нет курсов с расписанием' if ru else 'No scheduled courses yet', 'Расписание появится, когда администратор его составит.' if ru else 'Your timetable appears once an administrator schedules your courses.', 'calendar') }}</section>
+{% else %}
+{% if sem.is_current and user.role in ('teacher', 'student') %}<section class="card mb-18" id="today"><div class="card-head"><h2 class="card-title">{{ 'Сегодня' if ru else 'Today' }} <span class="count">{{table.today_items|length}}</span></h2><span class="small muted">{{table.today.strftime('%A, %d %B')}}</span></div>
+  {% if table.today_items %}{{ sc.classes(table.today_items, user.role) }}{% else %}{{ ui.empty('Сегодня занятий нет' if ru else 'No classes today', '', 'calendar') }}{% endif %}</section>{% endif %}
+{{ sc.timetable(table, user.role, lang, class_types) }}
+{% endif %}
 {% endblock %}

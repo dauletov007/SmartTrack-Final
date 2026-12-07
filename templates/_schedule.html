@@ -34,3 +34,55 @@
   {% if compact and not (sched.days|selectattr('items')|list) %}{{ ui.empty('No classes this week', 'The timetable is set by an administrator.', 'calendar') }}{% endif %}
 </section>
 {%- endmacro %}
+
+{# Semester timetable (Schedule page). t = schedule.semester_timetable(). Each recurring class once, grouped by weekday. #}
+{% macro timetable(t, role, lang, class_types) -%}
+{% set ru = lang == 'ru' %}
+{% set ru_days = {'Monday':'Понедельник','Tuesday':'Вторник','Wednesday':'Среда','Thursday':'Четверг','Friday':'Пятница','Saturday':'Суббота','Sunday':'Воскресенье'} %}
+{% set ru_types = {'lecture':'Лекция','practice':'Практика','lab':'Лабораторная','seminar':'Семинар'} %}
+<section class="card mb-18" id="timetable">
+  <div class="card-head"><h2 class="card-title">{{ 'Расписание на неделю' if ru else 'Weekly timetable' }} <span class="count">{{t.slots}}</span></h2>
+    <span class="small muted">{{ 'Регулярные занятия семестра' if ru else 'Regular classes of the semester' }}</span></div>
+  {% for d in t.days %}
+  <div class="sched-day" data-weekday="{{d.weekday}}"><div class="sched-day-head">{{ ru_days[d.name] if ru else d.name }}</div>
+    <ul class="list sched">{% for x in d['items'] %}
+      <li class="tt-slot">
+        <span class="sched-time">{{x.start_time.strftime('%H:%M')}}<span class="sub">{{x.end_time.strftime('%H:%M')}}</span></span>
+        <div class="grow"><div class="title">{{x.subject_name}} <span class="code">{{x.code}}</span></div>
+          {% set bits = [('Ауд. ' if ru else 'Room ') ~ x.room, ru_types[x.class_type] if ru else class_types[x.class_type]] %}
+          {% if role in ('teacher','admin') %}{% set _ = bits.append(('Группа ' if ru else 'Group ') ~ x.group_code_snapshot) %}{% endif %}
+          {% if role != 'teacher' %}{% set _ = bits.append(x.teacher_name or ('Преподаватель не назначен' if ru else 'Teacher not assigned')) %}{% endif %}
+          <div class="desc">{{ bits|join(' · ') }}</div>
+          {% if role == 'teacher' and x.dated %}<details class="tt-dates"><summary class="textlink small">{{ 'Даты занятий' if ru else 'Dated classes' }} ({{x.dated|length}})</summary>
+            {{ dated_list(x.dated, lang) }}</details>{% endif %}</div>
+      </li>{% endfor %}</ul></div>
+  {% else %}{{ ui.empty('Расписание ещё не составлено' if ru else 'No timetable yet', 'Расписание составляет администратор.' if ru else 'The timetable is set by an administrator.', 'calendar') }}{% endfor %}
+</section>
+{% if role == 'teacher' and t.other %}<section class="card mb-18" id="other-classes"><div class="card-head"><h2 class="card-title">{{ 'Другие занятия' if ru else 'Other dated classes' }} <span class="count">{{t.other|length}}</span></h2></div>
+  <div class="card-body">{{ dated_list(t.other, lang) }}</div></section>{% endif %}
+<section class="card mb-18" id="changes"><div class="card-head"><h2 class="card-title">{{ 'Изменения в расписании' if ru else 'Changes to the timetable' }} <span class="count">{{t.changes|length}}</span></h2>
+  <span class="small muted">{{ 'Отменённые и перенесённые занятия' if ru else 'Cancelled and moved classes, with their actual dates' }}</span></div>
+  {% if t.changes %}<ul class="list sched">{% for x in t.changes %}
+    <li class="{{'is-cancelled' if x.status=='cancelled'}}">
+      <span class="sched-time">{{x.session_date.strftime('%d %b')}}<span class="sub">{{x.start_time.strftime('%H:%M')}}–{{x.end_time.strftime('%H:%M')}}</span></span>
+      <div class="grow"><div class="title">{{x.subject_name}} <span class="code">{{x.code}}</span></div>
+        <div class="desc">{{x.session_date.strftime('%a %d %b %Y')}} · {{ 'Ауд.' if ru else 'Room' }} {{x.room}}{% if role in ('teacher','admin') %} · {{ 'Группа' if ru else 'Group' }} {{x.group_code_snapshot}}{% endif %}
+          {%- if x.original_date %} · {{ 'перенесено с' if ru else 'moved from' }} {{x.original_date.strftime('%a %d %b')}} {{x.original_start.strftime('%H:%M') if x.original_start}}{% endif %}
+          {%- if x.status=='cancelled' and x.cancel_reason %} · {{x.cancel_reason}}{% endif %}</div></div>
+      <span class="meta">{% if x.status=='cancelled' %}{{ ui.status('rejected', 'Отменено' if ru else 'Cancelled') }}{% else %}{{ ui.status('pending', 'Перенесено' if ru else 'Moved') }}{% endif %}</span>
+      {% if role == 'teacher' %}<a class="btn sm ghost" href="/academic/session/{{x.id}}">{{ ui.icon('check-square') }}{{ 'Открыть' if ru else 'View' }}</a>{% endif %}
+    </li>{% endfor %}</ul>
+  {% else %}<div class="card-body"><p class="muted small">{{ 'Изменений нет.' if ru else 'No cancelled or moved classes.' }}</p></div>{% endif %}
+</section>
+{%- endmacro %}
+
+{# Every dated class of a weekly slot, each linking to its attendance page (teachers). #}
+{% macro dated_list(items, lang) -%}
+{% set ru = lang == 'ru' %}
+<ul class="tt-dated">{% for x in items %}<li class="{{'is-cancelled' if x.status=='cancelled'}}">
+  <span>{{x.session_date.strftime('%a %d %b %Y')}} · {{x.start_time.strftime('%H:%M')}}–{{x.end_time.strftime('%H:%M')}}</span>
+  {% if x.status=='cancelled' %}{{ ui.status('rejected', 'Отменено' if ru else 'Cancelled') }}{% elif x.original_date %}{{ ui.status('pending', 'Перенесено' if ru else 'Moved') }}{% endif %}
+  {% if x.status!='cancelled' and not x.future %}<span class="small muted">{{x.marked}} / {{x.roster}} {{ 'отмечено' if ru else 'marked' }}</span>{% endif %}
+  <a class="btn sm {{'ghost' if x.future or x.status=='cancelled'}}" href="/academic/session/{{x.id}}">{{ ui.icon('check-square') }}{{ ('Открыть' if ru else 'View') if x.future or x.status=='cancelled' else ('Посещаемость' if ru else 'Attendance') }}</a>
+</li>{% endfor %}</ul>
+{%- endmacro %}

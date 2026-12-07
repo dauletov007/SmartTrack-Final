@@ -284,7 +284,7 @@ Earlier migrations are unchanged.
    ```
 2. Unpack the new ZIP over the project folder:
    ```bash
-   cd ~/Documents/"SmartTrack_Upgrade 2"
+   cd path/to/SmartTrack
    ```
    ```bash
    unzip -o ~/Downloads/SmartTrack_final_refinement.zip

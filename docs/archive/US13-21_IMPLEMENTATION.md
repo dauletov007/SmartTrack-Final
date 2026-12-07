@@ -123,7 +123,7 @@ Closed semesters, archived courses and deleted groups keep the same read-only ru
 ## 7. Install dependencies (macOS)
 
 ```bash
-cd ~/Documents/"SmartTrack_Upgrade 2"
+cd path/to/SmartTrack
 ```
 ```bash
 /usr/bin/python3 -m pip install --user -r requirements.txt
