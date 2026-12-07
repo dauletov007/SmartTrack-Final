@@ -126,10 +126,15 @@ class Session:
         # (covered separately in test_login_code.py) does not interfere.
         with app.db() as c:
             c.execute("DELETE FROM codes WHERE purpose='login' AND user_id=(SELECT id FROM users WHERE email=%s)", (email,))
-        with Outbox() as box:
+            user = c.execute('SELECT * FROM users WHERE email=%s', (email,)).fetchone()
+        if user and app.demo_login_allowed(user):
+            # A demo-mode test (DEMO_MODE=1 with this account allowlisted): the password alone signs in.
             r = start_login(self.client, email)
-            assert r.status_code == 303 and r.headers['location'] == '/login/code', (email, r.status_code, r.text[:300])
-            r = submit_code(self.client, box.last_code())
+        else:
+            with Outbox() as box:
+                r = start_login(self.client, email)
+                assert r.status_code == 303 and r.headers['location'] == '/login/code', (email, r.status_code, r.text[:300])
+                r = submit_code(self.client, box.last_code())
         assert r.status_code == 303 and r.headers['location'] == '/dashboard', (email, r.status_code, r.text[:300])
         self.token = csrf_of(self.client.get('/dashboard').text)
 

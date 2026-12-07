@@ -403,6 +403,12 @@ if os.getenv('DEMO_MODE','')=='1':logger.warning('DEMO_MODE is on: up to %d allo
 def demo_login_allowed(u):
     return u['role'] in DEMO_ROLES and u['email'].lower() in demo_accounts()
 
+def coach_key(u):
+    """Gemini API key for the student AI study assistant, or '' when the assistant is off for this user.
+    The assistant uses the Gemini free tier, which may use submitted content to improve Google products, so it only
+    runs for the allowlisted demo students of a demo deployment (fictional data), never for real student records."""
+    return student_coach.api_key() if u['role'] == 'student' and demo_login_allowed(u) else ''
+
 def pending_login(req):
     p=req.session.get('pending')
     if not isinstance(p,dict) or now()-int(p.get('at',0))>LOGIN_PENDING_SECONDS:
@@ -491,7 +497,7 @@ def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Fo
     u = require(req, 'student')
     guard(req, csrf_token)
     from academic import overview_data
-    key = student_coach.api_key()
+    key = coach_key(u)
     with db() as c:
         overview = overview_data(c, u, semester)
         sem = overview.get('perf_semester')
@@ -533,7 +539,7 @@ def dashboard(req:Request,semester:int=0):
             links=c.execute('SELECT u.id,u.full_name,u.email FROM parent_links l JOIN users u ON u.id=l.parent_id WHERE l.student_id=%s',(u['id'],)).fetchall()
             invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
         if u['role']=='parent':links=c.execute('SELECT u.id,u.full_name,u.email,p.university FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id WHERE l.parent_id=%s',(u['id'],)).fetchall()
-        key = student_coach.api_key() if u['role'] == 'student' else ''
+        key = coach_key(u)
         advice, titles, coach_state = '', [], ''
         if u['role'] == 'student':
             coach_state = req.session.pop('coach_state', '')

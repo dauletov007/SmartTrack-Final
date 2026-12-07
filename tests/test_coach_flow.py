@@ -1,6 +1,6 @@
 """Regression tests for the student AI study assistant (QA report for commit ce53efd).
 
-The OpenAI provider is always replaced by a local fake (httpx.post is monkeypatched); no real request is made.
+The Gemini provider is always replaced by a local fake (httpx.post is monkeypatched); no real request is made.
 Covered: failure → immediate retry → success → one-minute limit; F5 after POST → 303 → GET never calls the provider
 again; parallel requests of one student call the provider once; finishing a request releases only its own
 reservation; no PostgreSQL transaction or lock is held while the provider is called; nothing from the advice or the
@@ -21,14 +21,17 @@ from test_integration import World, database, clean  # noqa: F401  (autouse: sep
 ADVICE = 'Course 1: revise the first chapters with a weekly plan.'
 
 
+GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+DEMO_STUDENTS = 'alice@test.io,bob@test.io'   # the assistant only runs for allowlisted demo students
+
+
 def ok_response(text=ADVICE):
-    return httpx.Response(200, request=httpx.Request('POST', 'https://api.openai.com/v1/responses'), json={
-        'status': 'completed',
-        'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': text}]}]})
+    return httpx.Response(200, request=httpx.Request('POST', GEMINI_URL), json={
+        'candidates': [{'content': {'role': 'model', 'parts': [{'text': text}]}, 'finishReason': 'STOP'}]})
 
 
 class Provider:
-    """Fake OpenAI: each call takes the next behaviour ('ok' or 'fail'); records the calls."""
+    """Fake Gemini: each call takes the next behaviour ('ok' or 'fail'); records the calls."""
 
     def __init__(self, *plan):
         self.plan, self.calls, self.during_call = list(plan), [], []
@@ -49,7 +52,9 @@ class Provider:
 
 @pytest.fixture
 def graded_world(monkeypatch):
-    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setenv('DEMO_MODE', '1')
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', DEMO_STUDENTS)
     w = World()
     t = Session('john@test.io')
     aid = w.approved_assessment(t, title='Midterm', weight='60')
@@ -213,3 +218,51 @@ def test_deleting_a_student_removes_their_assistant_requests(graded_world, monke
     assert w.admin.submit('/admin/users/delete', {'target_id': w.s1, 'fingerprint': fp, 'confirm': 'delete'},
                           referer='/admin/users')[3]
     assert q('SELECT * FROM student_coach_requests WHERE student_id=%s', (w.s1,)) == []
+
+
+@pytest.mark.parametrize('mode, allowlist', [('0', DEMO_STUDENTS), ('1', 'bob@test.io'), ('1', '')])
+def test_students_outside_the_demo_allowlist_never_reach_the_free_api(graded_world, monkeypatch, mode, allowlist):
+    """Free-tier content may be used by the provider, so real (non-demo) student records are never sent."""
+    w = graded_world
+    provider = Provider()
+    monkeypatch.setattr(httpx, 'post', provider)
+    monkeypatch.setenv('DEMO_MODE', mode)
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', allowlist)
+    alice = Session('alice@test.io')                       # graded, but not an allowlisted demo student here
+    page = alice.get('/dashboard?semester=%d' % w.sem).text
+    assert 'What should I improve?' not in page and 'AI study assistant' not in page
+    location, page = ask(alice, w.sem)
+    assert 'The assistant is currently unavailable.' in page
+    assert provider.calls == [] and q('SELECT * FROM student_coach_requests') == []
+
+
+def test_more_than_three_demo_accounts_disable_the_assistant(graded_world, monkeypatch):
+    w = graded_world
+    provider = Provider()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', DEMO_STUDENTS + ',x@test.io,y@test.io')
+    location, page = ask(alice, w.sem)
+    assert 'The assistant is currently unavailable.' in page and provider.calls == []
+
+
+def test_demo_student_request_uses_gemini_free_model(graded_world, monkeypatch):
+    w = graded_world
+    seen = []
+
+    def provider(url, *, headers, json, timeout):
+        seen.append((url, headers, json))
+        return ok_response()
+
+    monkeypatch.delenv('SMARTTRACK_AI_MODEL', raising=False)
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    assert 'What should I improve?' in alice.get('/dashboard?semester=%d' % w.sem).text
+    location, page = ask(alice, w.sem)
+    assert ADVICE in page and 'Course 1 · Mathematics' in page
+    [(url, headers, body)] = seen
+    assert url == GEMINI_URL and 'test-key' not in url
+    assert headers == {'x-goog-api-key': 'test-key'}
+    assert 'English' in body['systemInstruction']['parts'][0]['text']
+    assert json.loads(body['contents'][0]['parts'][0]['text'])[0]['course_number'] == 1
+    assert 'Mathematics' not in json.dumps(body) and 'alice' not in json.dumps(body)

@@ -15,7 +15,8 @@ ORIGINAL_DATABASE_URL = os.environ.get('DATABASE_URL', '')
 os.environ['DATABASE_URL'] = ''
 os.environ['DEVELOPMENT_EMAIL'] = '1'
 for key in ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'ADMIN_EMAIL', 'EMAIL_PROVIDER', 'BREVO_API_KEY', 'RESEND_API_KEY',
-            'EMAIL_FROM', 'EMAIL_FROM_NAME', 'DEMO_MODE', 'DEMO_LOGIN_EMAILS'):
+            'EMAIL_FROM', 'EMAIL_FROM_NAME', 'DEMO_MODE', 'DEMO_LOGIN_EMAILS',
+            'GEMINI_API_KEY', 'OPENAI_API_KEY', 'SMARTTRACK_AI_MODEL'):
     os.environ.pop(key, None)
 
 

@@ -832,7 +832,9 @@ def test_migration_from_previous_schema_preserves_data(monkeypatch):
 
 
 def test_student_coach_uses_only_own_semester_data(monkeypatch):
-    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setenv('DEMO_MODE', '1')                       # Gemini free tier: demo students only
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', 'alice@test.io,bob@test.io')
     monkeypatch.delenv('SMARTTRACK_AI_MODEL', raising=False)
     world = World()
     teacher = Session('john@test.io')
@@ -858,14 +860,13 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
 
     def provider(url, *, headers, json, timeout):
         calls.append(json)
-        assert url == 'https://api.openai.com/v1/responses'
-        assert headers['Authorization'] == 'Bearer test-key'
+        assert url == 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+        assert headers == {'x-goog-api-key': 'test-key'}
         assert timeout > 0
         return httpx.Response(200, request=httpx.Request('POST', url), json={
-            'status': 'completed',
-            'output': [{'type': 'message', 'content': [
-                {'type': 'output_text', 'text': 'Курс 1: повторите материал. <script>test</script>'},
-            ]}],
+            'candidates': [{'finishReason': 'STOP', 'content': {'role': 'model', 'parts': [
+                {'text': 'Курс 1: повторите материал. <script>test</script>'},
+            ]}}],
         })
 
     monkeypatch.setattr(httpx, 'post', provider)
@@ -889,9 +890,8 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
     assert '<script>test</script>' not in response.text
 
     assert len(calls) == 1
-    assert calls[0]['store'] is False
-    assert 'Russian' in calls[0]['instructions']
-    assert json.loads(calls[0]['input']) == [{
+    assert 'Russian' in calls[0]['systemInstruction']['parts'][0]['text']
+    assert json.loads(calls[0]['contents'][0]['parts'][0]['text']) == [{
         'course_number': 1,
         'grade_percent': 40.0,
         'grade_state': 'provisional',
@@ -920,8 +920,10 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
 
 
 def test_student_coach_without_records_or_api_key(monkeypatch):
-    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     make_user('student@test.io', 'student')
+    monkeypatch.setenv('DEMO_MODE', '1')
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', 'student@test.io')
     student = Session('student@test.io')
 
     def unexpected(*args, **kwargs):
@@ -935,7 +937,7 @@ def test_student_coach_without_records_or_api_key(monkeypatch):
     assert 'Advice is available once grades or attendance are recorded.' in response.text
     assert 'What should I improve?' not in response.text
 
-    monkeypatch.delenv('OPENAI_API_KEY')
+    monkeypatch.delenv('GEMINI_API_KEY')
     assert 'AI study assistant' not in student.get('/dashboard').text
     response = student.post('/dashboard')
     assert response.status_code == 303
