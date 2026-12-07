@@ -418,6 +418,23 @@ To turn the assistant off again in this terminal:
 Remove-Item Env:OPENAI_API_KEY
 ```
 
+## Demo mode (separate demo deployment only)
+
+Off by default. Every login on the main site keeps the emailed code.
+
+For a defense demo, run a **separate deployment with its own database** and set:
+
+| Variable | Value |
+|---|---|
+| `DEMO_MODE` | `1` (any other value, or unset, means off) |
+| `DEMO_LOGIN_EMAILS` | the emails of the three existing demo accounts (one student, one teacher, one parent), comma separated |
+
+- Only those accounts sign in with their password alone; every other account, including every admin, still gets the emailed code. Admin emails are ignored even if listed, and a list of more than three emails disables demo sign-in entirely.
+- The password check, the 5-attempt lock and the blocked / unverified / unapproved-teacher checks still run first.
+- Nothing else changes: groups, grades, attendance, parent links and permissions are the same as without demo mode.
+- Never put account passwords in the repository, documentation or logs. Never set `DEMO_MODE` on the main site.
+- Tests: `tests/test_demo_login.py`.
+
 ## Stage 4: letter grades and GPA
 
 Course grade = Pre-Final 60 % + Final Exam 40 % (unchanged). The final percentage maps to a letter and grade points:

@@ -333,6 +333,25 @@ def send_login_code(u,resend=False):
         return 'failed'
     return 'sent'
 
+# --- Demo mode (defense demo only) ---------------------------------------------------------------------------------
+# Off by default. With DEMO_MODE=1 the accounts listed in DEMO_LOGIN_EMAILS (comma separated, at most three, never an
+# admin) sign in with their password alone. Every other account, and every account when the mode is off, still needs the
+# emailed code. The password check and the blocked / unverified / unapproved-teacher checks run first, as always.
+DEMO_MAX_ACCOUNTS=3
+DEMO_ROLES=('student','teacher','parent')
+
+def demo_accounts():
+    if os.getenv('DEMO_MODE','')!='1':return frozenset()
+    emails=frozenset(e.strip().lower() for e in os.getenv('DEMO_LOGIN_EMAILS','').split(',') if e.strip())
+    if len(emails)>DEMO_MAX_ACCOUNTS:
+        logger.error('DEMO_LOGIN_EMAILS lists more than %d accounts; demo sign-in is disabled.',DEMO_MAX_ACCOUNTS);return frozenset()
+    return emails
+
+if os.getenv('DEMO_MODE','')=='1':logger.warning('DEMO_MODE is on: up to %d allowlisted accounts sign in with a password only. Never enable it on the main site.',DEMO_MAX_ACCOUNTS)
+
+def demo_login_allowed(u):
+    return u['role'] in DEMO_ROLES and u['email'].lower() in demo_accounts()
+
 def pending_login(req):
     p=req.session.get('pending')
     if not isinstance(p,dict) or now()-int(p.get('at',0))>LOGIN_PENDING_SECONDS:
@@ -358,6 +377,9 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
     if u['blocked']:return view(req,'login',error='This account is blocked.')
     if not u['verified']:return go(email_step('/verify', email))
     if u['role']=='teacher' and u['teacher_status']!='approved':return go(email_step('/teacher-approval', email))
+    if demo_login_allowed(u):
+        language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
+        return go('/dashboard')
     result=send_login_code(u)
     if result=='failed':return view(req,'login',error='We could not send the login code. You are not signed in. Please try again in a moment.')
     if result=='limit':return view(req,'login',error='Too many login codes were requested. Try again in an hour.')
