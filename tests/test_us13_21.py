@@ -216,19 +216,21 @@ def test_us15_attendance_percentages_excused_and_updates():
     alice = Session('alice@test.io')
     page = alice.get('/academic/my-attendance').text
     summary = page.split('id="attendance-summary"')[1].split('</table>')[0]
-    assert '66.67%' in summary                                # 2 present / (2 + 1 absent); excused excluded
+    # Legacy attendance (no timetable): counts stay readable, but there is no schedule, so no absence figure and no retake.
+    assert 'Schedule not set' in summary and '66.67%' not in summary and 'Retake required' not in summary
     lessons = page.split('id="attendance-table"')[1].split('</table>')[0]
     assert lessons.count('<tr><td') == 4 and 'Excused' in lessons and 'Absent' in lessons
     # Edits are reflected immediately
     ok(w.attend({w.s1: 'present', w.s2: 'present'}, day(2)))
-    assert '100%' in alice.get('/academic/my-attendance').text.split('id="attendance-summary"')[1].split('</table>')[0]
-    # Only excused -> N/A, never a division error
+    after = alice.get('/academic/my-attendance').text.split('id="attendance-summary"')[1].split('</table>')[0]
+    assert '<td class="num">3</td>' in after              # present count follows the new lesson immediately
+    # Only excused -> never a division error
     make_user('eve@test.io', 'student', 'Eve Novak')
     ok(w.admin.submit('/academic/group/member', {'student_id': ids('users', "email='eve@test.io'")[0], 'group_id': w.g1}))
     eve = ids('users', "email='eve@test.io'")[0]
     ok(w.attend({eve: 'excused', w.s1: 'present', w.s2: 'present'}, day(1)))
     summary = Session('eve@test.io').get('/academic/my-attendance').text.split('id="attendance-summary"')[1].split('</table>')[0]
-    assert 'N/A' in summary
+    assert 'Schedule not set' in summary and 'Traceback' not in summary
     # Course page tab for the student shows the same number; other students and roles are blocked
     assert '100%' in alice.get('/academic/offering/%d?tab=attendance' % w.off).text
     assert Session('carol@test.io').get('/academic/offering/%d?tab=attendance' % w.off).status_code == 403
@@ -253,7 +255,7 @@ def test_us16_dashboard_metrics_charts_and_semesters():
     assert 'MATH101=80%' in page and 'CS201=40%' in page          # bar chart values match the database
     assert '<polyline' in page and 'Performance over time' in page
     assert 'Best-performing subjects' in page and 'Weakest subjects' in page
-    assert re.search(r'Attendance</span><span class="stat-value"[^>]*>50%<', page)
+    assert re.search(r'Absence</span><span class="stat-value"[^>]*>—<', page) and 'Schedule not set' in page
     # A previous semester with no data renders an empty state
     ok(w.admin.submit('/academic/semester', {'label': 'Old term', 'start_date': (w.start - timedelta(days=200)).isoformat(),
                                              'end_date': (w.start - timedelta(days=100)).isoformat()}))
@@ -298,21 +300,17 @@ def test_us17_low_performance_alert_boundaries_and_updates():
 
 
 # ======================================================================= US18 + US19 parent
-def test_us18_parent_attendance_alerts_boundaries_and_updates():
+def test_us18_parent_alerts_follow_absence_not_old_attendance_rate():
+    """The old Present-rate warning (below 80%) is gone. Parents are alerted only by Retake required (absence above 30% of a
+    confirmed schedule; see test_stage3_absence_retake.py). Attendance recorded without a timetable never alerts."""
     w = W()
-    for n, (a, b) in enumerate([('present', 'present'), ('present', 'present'), ('present', 'present'), ('absent', 'present')]):
-        ok(w.attend({w.s1: a, w.s2: b}, day(10 - n)))
+    for n, (a, b) in enumerate([('present', 'present'), ('absent', 'present'), ('absent', 'present'), ('absent', 'present')]):
+        ok(w.attend({w.s1: a, w.s2: b}, day(10 - n)))                     # 25% present would have warned before
     p = Session('parent@test.io')
     dash = p.get('/dashboard').text
-    assert 'Attendance warning: Alice Brown — Mathematics' in dash and '75%' in dash       # 3/4 = 75% < 80%
+    assert 'Attendance warning' not in dash and 'Retake required' not in dash and 'Alice Brown' in dash
     child = p.get('/academic/parent/%d' % w.s1).text
-    assert 'Attendance warning: Alice Brown — Mathematics' in child
-    ok(w.attend({w.s1: 'present', w.s2: 'present'}, day(5)))                               # 4/5 = 80% -> no warning
-    assert 'Attendance warning' not in p.get('/dashboard').text
-    ok(w.attend({w.s1: 'excused', w.s2: 'present'}, day(4)))                               # excused changes nothing
-    assert 'Attendance warning' not in p.get('/academic/parent/%d' % w.s1).text
-    ok(w.attend({w.s1: 'absent', w.s2: 'present'}, day(3)))                                # 4/6 = 66.67%
-    assert '66.67%' in p.get('/dashboard').text
+    assert 'Attendance warning' not in child and 'Retake required' not in child
     other = Session('other.parent@test.io')
     assert 'Alice Brown' not in other.get('/dashboard').text
     assert other.get('/academic/parent/%d' % w.s1).status_code == 404
@@ -336,7 +334,7 @@ def test_us19_child_selector_filters_consistency_and_unlink():
     pp = p.get('/academic/parent/%d?tab=grades' % w.s1).text.split('id="subject-summary"')[1].split('</table>')[0]
     assert re.findall(r'\d+(?:\.\d+)?%', sp) == re.findall(r'\d+(?:\.\d+)?%', pp)
     att = p.get('/academic/parent/%d?tab=attendance' % w.s2).text
-    assert 'id="attendance-table"' in att and 'Absent' in att and '0%' in att
+    assert 'id="attendance-table"' in att and 'Absent' in att and 'Schedule not set' in att
     assert p.get('/academic/parent/%d?tab=grades&subject=%d' % (w.s1, w.cs)).status_code == 200
     # Selecting an unlinked child via the selector falls back to a linked child; direct URL is refused
     r = p.client.get('/academic/parent?child=%d' % w.s3, follow_redirects=False)
@@ -373,9 +371,9 @@ def test_us20_reports_pdf_xlsx_scope_and_values():
     rows = [[c.value for c in row] for row in wb['Summary'].iter_rows()]
     alice = next(rw for rw in rows if rw[0] == 'Alice Brown')
     assert alice[2] == 'MATH101' and alice[9] == 72.5 and alice[10] == 'Final' and alice[11] == 'C' and alice[12] == 'Pass'
-    assert alice[16] == 100.0
+    assert alice[16] is None and alice[17] == 'Schedule not set'      # unscheduled: no absence figure
     bob = next(rw for rw in rows if rw[0] == 'Bob Green')
-    assert bob[9] == 88.0 and bob[11] == 'B' and bob[14] == 1 and bob[16] == 0.0
+    assert bob[9] == 88.0 and bob[11] == 'B' and bob[14] == 1 and bob[16] is None
     grades = [[c.value for c in row] for row in wb['Grades'].iter_rows(min_row=2)]
     assert ['Alice Brown', 'MATH101', 'Mathematics', 'Midterm', 'Pre-Final'] == grades[0][:5] and grades[0][6:9] == [72.5, 100.0, 72.5]
     assert grades[0][9:11] == [60.0, 43.5]                    # weight and weighted points (72.5% × 60)
@@ -418,10 +416,10 @@ def test_us21_compare_groups_values_permissions_and_edge_cases():
     table = page.split('id="comparison-table"')[1].split('</table>')[0]
     row1 = table.split('SE-2401')[1].split('</tr>')[0]
     row2 = table.split('SE-2402')[1].split('</tr>')[0]
-    assert 'MATH101' in row1 and '>2<' in row1 and '70%' in row1 and '50%' in row1
-    assert 'CS201' in row2 and '>1<' in row2 and '90%' in row2 and 'N/A' in row2
+    assert 'MATH101' in row1 and '>2<' in row1 and '70%' in row1 and 'Schedule not set' in row1
+    assert 'CS201' in row2 and '>1<' in row2 and '90%' in row2 and 'Schedule not set' in row2
     assert 'SE-2401=70%' in page and 'SE-2402=90%' in page                   # grade chart matches table
-    assert 'SE-2401=50%' in page and 'SE-2402=N/A' in page                   # attendance chart matches table
+    assert 'SE-2401=N/A' in page and 'SE-2402=N/A' in page                   # absence chart matches table (no schedules)
     assert 'Select at least two groups' in w.t.get(url + '&group=%d' % w.g1).text
     assert w.t.get(url + '&group=%d&group=999999' % w.g1).status_code == 403
     tm = Session('mary@test.io')
@@ -464,7 +462,6 @@ def test_parent_sidebar_has_no_separate_attendance_item_but_tab_works():
     tabs = page.split('class="tabs"')[1].split('</nav>')[0]
     for tab in ('Courses', 'Grades', 'Attendance', 'Grade history'):
         assert tab in tabs
-    assert 'id="attendance-summary"' in page and 'id="attendance-table"' in page and '50%' in page
-    assert 'Attendance warning: Alice Brown' in page
-    assert 'Attendance warning: Alice Brown' in p.get('/dashboard').text
+    assert 'id="attendance-summary"' in page and 'id="attendance-table"' in page and 'Schedule not set' in page
+    assert 'Retake required' not in page and 'Retake required' not in p.get('/dashboard').text
 

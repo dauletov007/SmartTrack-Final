@@ -30,7 +30,7 @@
 <section class="stats four">
   <div class="stat"><span class="stat-label">Overall average{% if not rec.final %} (provisional){% endif %}</span><span class="stat-value">{{rec.average|pct}}{% if rec.letter %}<span class="metric-letter">{{rec.letter}}</span>{% endif %}</span></div>
   <div class="stat"><span class="stat-label">Result</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
-  <div class="stat"><span class="stat-label">Attendance</span><span class="stat-value">{{rec.attendance|pct}}</span></div>
+  <div class="stat"><span class="stat-label">Absence</span><span class="stat-value" {% if rec.retakes %}style="color:var(--bad)"{% endif %}>{{rec.absence.percent or '—'}}</span><span class="stat-note">{{ rec.absence.hours or rec.absence.label }}</span></div>
   <div class="stat"><span class="stat-label">Subjects</span><span class="stat-value">{{rec.subjects}}</span></div>
 </section>
 <section class="card mb-18"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}</section>

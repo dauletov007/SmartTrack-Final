@@ -48,9 +48,9 @@
   {% for a in own %}<tr><td><span class="strong">{{a.title}}</span>{% if a.description %}<span class="sub pre-line">{{a.description}}</span>{% endif %}</td><td>{{a.category|category}}</td><td class="num">{{a.max_score|num}}</td><td class="num">{{ (a.weight|num ~ '%') if a.weight is not none else '—' }}</td><td>{% if a.grade_id %}{{ ui.status('approved','graded') }}{% else %}{{ ui.status('draft','not graded yet') }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
   {% else %}{{ ui.empty('No assessments yet', 'Your teacher has not published any assessments.', 'clipboard') }}{% endif %}</section>
 {% elif tab=='attendance' %}
-{% if course.low_attendance %}<div class="warn-list"><div class="warn-card">{{ ui.icon('alert') }}<div><strong>Attendance below 80% in {{o.subject_name}}</strong><span class="warn-meta">{{course.att.present}} present, {{course.att.absent}} absent; excused lessons are not counted.</span></div><span class="warn-value">{{course.attendance|pct}}</span></div></div>{% endif %}
+{% if course.low_attendance %}{{ pf.attendance_warnings({'attendance_alerts':[course]}) }}{% endif %}
 <section class="stats four">
-  <div class="stat"><span class="stat-label">Attendance</span><span class="stat-value">{{course.attendance|pct}}</span></div>
+  <div class="stat"><span class="stat-label">Absence</span><span class="stat-value" {% if course.absence.retake %}style="color:var(--bad)"{% endif %}>{{course.absence.percent or '—'}}</span><span class="stat-note">{{ course.absence.hours or course.absence.label }}</span></div>
   <div class="stat"><span class="stat-label">Present</span><span class="stat-value">{{course.att.present}}</span></div>
   <div class="stat"><span class="stat-label">Absent</span><span class="stat-value">{{course.att.absent}}</span></div>
   <div class="stat"><span class="stat-label">Excused</span><span class="stat-value">{{course.att.excused}}</span><span class="stat-note">not counted</span></div>
@@ -99,11 +99,12 @@
 <section class="card">
   <div class="toolbar"><label class="search">{{ ui.icon('search') }}<span class="sr-only">Search students</span><input placeholder="Search students" data-filter="#roster"></label><span class="grow"></span>
     {% if can_enroll %}<button class="btn primary sm" type="button" data-open="dlg-enroll">{{ ui.icon('plus') }}Enroll student</button>{% else %}<span class="small muted">Rosters are managed by administrators.</span>{% endif %}</div>
-  {% if students or former %}<div class="table-wrap"><table class="table" id="roster"><thead><tr><th>Student</th><th>Email</th><th>Academic group</th><th>Enrollment</th>{% if can_enroll %}<th class="num"><span class="sr-only">Actions</span></th>{% endif %}</tr></thead><tbody>
+  {% if students or former %}<div class="table-wrap"><table class="table" id="roster"><thead><tr><th>Student</th><th>Email</th><th>Academic group</th><th>Enrollment</th><th class="num">Absence</th>{% if can_enroll %}<th class="num"><span class="sr-only">Actions</span></th>{% endif %}</tr></thead><tbody>
     {% for s in students %}<tr data-row><td><div class="row"><span class="avatar">{{ ui.initials(s.full_name) }}</span><span class="strong">{{s.full_name}}</span></div></td><td class="muted">{{s.email}}</td><td>{{s.home_group or '—'}}</td>
       <td>{% if s.enrollment_id %}{{ ui.status('current','individual') }}{% else %}<span class="muted small">group {{o.group_code_snapshot}}</span>{% endif %}</td>
+      <td class="num">{{ pf.absence_cell(absent[s.id]) if absent[s.id] else '—' }}{% if absent[s.id] and absent[s.id].retake %}<span class="sub"><span class="badge bad">Retake required</span></span>{% endif %}</td>
       {% if can_enroll %}<td><div class="actions">{% if s.enrollment_id %}<form method="post" action="/academic/enrollment/withdraw" data-confirm="Withdraw {{s.full_name}} from {{o.subject_code}} · {{o.group_code_snapshot}}? Grades and attendance recorded here are kept." data-confirm-label="Withdraw">{{ ui.csrf_input() }}<input type="hidden" name="enrollment_id" value="{{s.enrollment_id}}"><button class="btn ghost sm">{{ ui.icon('x') }}Withdraw</button></form>{% endif %}</div></td>{% endif %}</tr>{% endfor %}
-    {% for s in former %}<tr data-row class="muted"><td><div class="row"><span class="avatar" style="background:var(--hover);color:var(--text-2)">{{ ui.initials(s.full_name) }}</span><span>{{s.full_name}}</span></div></td><td>{{s.email}}</td><td colspan="{{3 if can_enroll else 2}}">{{ ui.status('archived', left_label(s)) }} <span class="small">records kept</span></td></tr>{% endfor %}
+    {% for s in former %}<tr data-row class="muted"><td><div class="row"><span class="avatar" style="background:var(--hover);color:var(--text-2)">{{ ui.initials(s.full_name) }}</span><span>{{s.full_name}}</span></div></td><td>{{s.email}}</td><td colspan="{{4 if can_enroll else 3}}">{{ ui.status('archived', left_label(s)) }} <span class="small">records kept</span></td></tr>{% endfor %}
     <tr data-no-match hidden><td colspan="5" class="empty-cell">{{ ui.empty('No matching students', '', 'search') }}</td></tr></tbody></table></div>
   {% else %}{{ ui.empty('No students in ' ~ o.group_code_snapshot, 'Students appear here when they are in group ' ~ o.group_code_snapshot ~ ' or an administrator enrolls them individually.', 'users') }}{% endif %}
 </section>

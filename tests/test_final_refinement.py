@@ -434,4 +434,4 @@ def test_teacher_navigation_and_parent_attendance_tab():
     nav = p.get('/dashboard').text.split('class="sb-nav"')[1].split('</nav>')[0]
     assert re.findall(r'<span>([^<]+)</span>', nav) == ['Overview', 'Child Performance', 'Profile']
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
-    assert 'attendance-summary' in page and '0%' in page and 'Attendance warning: Alice Brown' in page
+    assert 'attendance-summary' in page and 'Schedule not set' in page and 'Retake required' not in page      # unscheduled legacy attendance: no absence figure, no alert

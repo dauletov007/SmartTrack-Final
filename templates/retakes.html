@@ -1,0 +1,22 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'retakes' %}{% set page_title = 'Retakes' %}
+{% block page %}
+<div class="page-head"><div><h1 class="page-title">Required retakes</h1><p class="page-sub">Students whose absence was above 30% when a semester closed. They repeat the whole subject, even with a passing grade. Enroll them in an offering of the same subject in the next semester; the earlier attempt and its grades stay linked.</p></div></div>
+<section class="card">
+{% if items %}<div class="table-wrap"><table class="table" id="retake-table"><thead><tr><th>Student</th><th>Subject</th><th>Attempt</th><th>Absence</th><th>Recorded grade</th><th>Retake</th></tr></thead><tbody>
+{% for r in items %}<tr>
+  <td><span class="strong">{{r.full_name}}</span><span class="sub">{{r.home_group or 'No group'}}</span></td>
+  <td>{{r.name}} <span class="code">{{r.code}}</span>{% if r.credits is not none %}<span class="sub">{{r.credits|num}} credits not earned</span>{% endif %}</td>
+  <td>{{r.label}}</td>
+  <td><span style="color:var(--bad);font-weight:650">{{r.absence.percent}}</span><span class="sub">{{r.absence.hours}}</span></td>
+  <td>{% if r.grade_state == 'final' %}{{r.grade_pct|pct}} <span class="sub">{{ 'Pass' if r.grade_passed else 'Fail' }} · final</span>{% elif r.grade_pct is not none %}{{r.grade_pct|pct}} <span class="sub">provisional</span>{% else %}<span class="muted">No grade</span>{% endif %}</td>
+  <td>{% if r.status == 'enrolled' %}<span class="badge ok">Enrolled</span><span class="sub">{{r.to_label}} · {{r.to_group}}</span>
+    {% else %}<span class="badge warn">Pending</span>
+      {% if r.offerings %}<form method="post" action="/academic/retakes/enroll" class="row" style="gap:6px;margin-top:6px">{{ ui.csrf_input() }}<input type="hidden" name="retake_id" value="{{r.id}}">
+        <select name="offering_id" class="input" style="width:auto" aria-label="Offering in {{r.next.label}}">{% for o in r.offerings %}<option value="{{o.id}}" {{'selected' if o.group_code_snapshot == r.home_group}}>{{o.group_code_snapshot}}{% if o.teacher %} · {{o.teacher}}{% endif %}</option>{% endfor %}</select>
+        <button class="btn primary sm">Enroll in {{r.next.label}}</button></form>
+      {% else %}<span class="sub">{{r.why}}</span>{% endif %}{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}{{ ui.empty('No required retakes', 'A retake is recorded when a semester closes with a student above 30% absence on a confirmed schedule.', 'check-square') }}{% endif %}
+</section>
+{% endblock %}

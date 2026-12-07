@@ -59,6 +59,11 @@ POLICY = {
     ('class_slots', 'created_by'): 'detach',
     ('class_slots', 'updated_by'): 'detach',
     ('class_sessions', 'updated_by'): 'detach',
+    ('course_offerings', 'schedule_confirmed_by'): 'detach',
+    ('course_outcomes', 'student_id'): 'owned',
+    ('course_outcomes', 'recorded_by'): 'detach',
+    ('retake_enrollments', 'student_id'): 'owned',
+    ('retake_enrollments', 'enrolled_by'): 'detach',
 }
 
 # Human-readable labels for the confirmation summary.
@@ -184,6 +189,8 @@ def delete_user(c, uid):
                  (SELECT id FROM attendance_records WHERE student_id=%(uid)s)''', p)
     c.execute('DELETE FROM attendance_records WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM student_coach_requests WHERE student_id=%(uid)s', p)
+    c.execute('DELETE FROM retake_enrollments WHERE student_id=%(uid)s', p)
+    c.execute('DELETE FROM course_outcomes WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM course_enrollments WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM group_join_requests WHERE student_id=%(uid)s', p)
     c.execute('DELETE FROM group_memberships WHERE student_id=%(uid)s', p)

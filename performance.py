@@ -25,9 +25,12 @@ University grading policy (fixed for every course):
 Attendance policy:
   * Attendance %         = Present / (Present + Absent) × 100. Excused is excluded from the denominator.
                             Present + Absent = 0 → N/A (never 100 %).
+Absence (the primary figure shown to students, teachers and parents) and Retake: see absence.py. Absence = unexcused missed
+  scheduled minutes / total scheduled minutes of a confirmed schedule; more than 30 % means Retake required. The Present /
+  (Present + Absent) figure above stays as lesson counts only and no longer drives an alert.
 Alerts (derived on every request from current data, so they can never be stale):
   * Low performance      = course percentage strictly below 60 % (independent of Pass/Fail: 55 % passes but warns).
-  * Low attendance       = subject attendance strictly below 80 %.
+  * Retake required      = absence strictly above 30 % of a confirmed schedule (replaces the old 80 % attendance warning).
 All arithmetic uses Decimal so boundaries such as 49.99 / 50.00, 59.99 / 60.00 and 79.99 / 80.00 are exact.
 """
 from datetime import date, datetime
@@ -296,12 +299,16 @@ def course_record(offering, assessments, lessons):
     counts = count_statuses(l['status'] for l in lessons)
     att = attendance_pct(counts['present'], counts['absent'])
     # 'average' is the course percentage used everywhere (final grade when it exists, else provisional).
+    import absence
+    # Absence and outcome are filled in by build_record (they need the schedule); the default is "no schedule".
     return dict(result, offering=offering, assessments=items, graded=sum(1 for i in items if i['graded']),
                 total=len(items), average=result['percent'], lessons=lessons, att=counts, attendance=att,
-                low_attendance=is_low_attendance(att))
+                low_attendance=False, retake_of=None,
+                absence=absence.finish({'state': 'not_set', 'total': 0, 'missed': 0, 'planned': None, 'ratio': None, 'retake': False}),
+                outcome={'key': 'in_progress', 'recorded': False, 'credits': None, 'credits_earned': False})
 
 
-def build_record(c, sid, offerings):
+def build_record(c, sid, offerings, live=False):
     """Full academic record of one student for the given offerings (one query each for grades and attendance)."""
     ids = [o['id'] for o in offerings]
     grades, lessons = {}, {}
@@ -320,6 +327,20 @@ def build_record(c, sid, offerings):
                 ORDER BY ss.lesson_date, ss.lesson_no''', (ids, sid)).fetchall():
             lessons.setdefault(r['offering_id'], []).append(r)
     courses = [course_record(o, grades.get(o['id'], []), lessons.get(o['id'], [])) for o in offerings]
+    import absence
+    ab = absence.for_student(c, sid, ids, live) if ids else {}
+    recorded, links = absence.outcome_info(c, sid, ids) if ids and not live else ({}, {})
+    for cr in courses:
+        oid = cr['offering']['id']
+        a = ab.get(oid) or absence.finish({'state': 'not_set', 'total': 0, 'missed': 0, 'planned': None, 'ratio': None, 'retake': False})
+        cr['absence'] = a
+        # The single attendance warning is Retake required (more than 30 % absence). It replaces the old 80 % rule.
+        cr['low_attendance'] = a['retake']
+        r = recorded.get(oid)
+        cr['outcome'] = ({'key': r['outcome'], 'recorded': True, 'credits': r['credits'], 'credits_earned': r['credits_earned']}
+                         if r else {'key': 'retake' if a['retake'] else 'in_progress', 'recorded': False,
+                                    'credits': None, 'credits_earned': False})
+        cr['retake_of'] = links.get(oid)
     return summarize(courses)
 
 
@@ -344,20 +365,22 @@ def summarize(courses):
     return {'courses': courses, 'average': overall, 'final': all_final,
             'letter': letter_grade(overall) if all_final else None, 'passed': passed(overall) if all_final else None,
             'attendance': att, 'att': {'present': present, 'absent': absent, 'excused': excused},
+            'absence': __import__('absence').pool([cr['absence'] for cr in courses]),
             'subjects': len(courses), 'graded_subjects': len(ranked),
             # Best and weakest never overlap: up to two each, from the top and bottom halves.
             'best': ranked[:max(1, min(2, len(ranked) // 2))] if ranked else [],
             'weakest': list(reversed(ranked[-min(2, len(ranked) // 2):])) if len(ranked) >= 2 else [],
             'grade_alerts': [cr for cr in courses if cr['low_grade']],
             'attendance_alerts': [cr for cr in courses if cr['low_attendance']],
+            'retakes': [cr for cr in courses if cr['low_attendance']],
             'trend': trend}
 
 
-def student_record(c, sid, semester_id=None, subject_id=0, teacher_id=None, group_id=None):
+def student_record(c, sid, semester_id=None, subject_id=0, teacher_id=None, group_id=None, live=False):
     offerings = student_offerings(c, sid, semester_id, teacher_id, group_id)
     if subject_id:
         offerings = [o for o in offerings if o['subject_id'] == subject_id]
-    return build_record(c, sid, offerings)
+    return build_record(c, sid, offerings, live)
 
 
 # ---------------------------------------------------------------- groups (reports, comparison)
@@ -408,6 +431,8 @@ def group_summary(c, group_id, offerings):
     absent = sum(rec['att']['absent'] for _, rec in records)
     avg = mean(a for _, a in course_avgs)
     return {'students': students, 'records': records, 'course_averages': course_avgs, 'average': avg,
+            'absence': __import__('absence').pool([cr['absence'] for _, rec in records for cr in rec['courses']]),
+            'retakes': sum(len(rec['retakes']) for _, rec in records),
             'attendance': attendance_pct(present, absent),
             'att': {'present': present, 'absent': absent,
                     'excused': sum(rec['att']['excused'] for _, rec in records)}}

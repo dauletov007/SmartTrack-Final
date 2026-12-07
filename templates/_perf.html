@@ -52,16 +52,35 @@
 </div>{% endif %}
 {%- endmacro %}
 
-{% macro attendance_warnings(rec, child_name) -%}
-{% if rec.attendance_alerts %}<div class="warn-list" role="alert" aria-label="Attendance warnings">
-  {% for cr in rec.attendance_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>Attendance warning: {{child_name}} — {{cr.offering.name}} ({{cr.offering.code}})</strong>
-    <span class="warn-meta">Attendance in this subject is below 80% ({{cr.att.present}} present, {{cr.att.absent}} absent{% if cr.att.excused %}, {{cr.att.excused}} excused not counted{% endif %}).</span></div>
-    <span class="warn-value">{{cr.attendance|pct}}</span></div>{% endfor %}
+{# Absence cell: percentage plus source figures, or why there is none. #}
+{% macro absence_cell(a) -%}
+{%- if a.state == 'calculated' -%}<span {% if a.retake %}style="color:var(--bad);font-weight:650"{% endif %}>{{a.percent}}</span><span class="sub">{{a.hours}}</span>
+{%- elif a.state == 'incomplete' -%}<span class="badge warn">Schedule incomplete</span><span class="sub">{{a.hours}}</span>
+{%- else -%}<span class="muted">Schedule not set</span>{%- endif -%}
+{%- endmacro %}
+
+{# Final course outcome (separate from the numeric grade). #}
+{% macro outcome_badge(cr) -%}
+{%- set k = cr.outcome.key -%}
+{%- if k == 'retake' %}<span class="badge bad">Retake required</span>
+{%- elif k == 'passed' %}<span class="badge ok">Passed</span>
+{%- elif k == 'failed' %}<span class="badge bad">Failed</span>
+{%- elif k == 'no_final' %}<span class="badge plain muted">No final grade</span>
+{%- else %}<span class="badge plain muted">In progress</span>{% endif -%}
+{%- if cr.outcome.recorded %}<span class="sub">{{ 'Credits earned' ~ (': ' ~ cr.outcome.credits|num if cr.outcome.credits is not none else '') if cr.outcome.credits_earned else 'Credits not earned' }}</span>{% endif -%}
+{%- if cr.retake_of %}<span class="sub">Retake of {{cr.retake_of.label}}</span>{% endif -%}
+{%- endmacro %}
+
+{% macro attendance_warnings(rec, child_name=None) -%}
+{% if rec.attendance_alerts %}<div class="warn-list" role="alert" aria-label="Retake warnings">
+  {% for cr in rec.attendance_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>Retake required{% if child_name %}: {{child_name}}{% endif %} — {{cr.offering.name}} ({{cr.offering.code}})</strong>
+    <span class="warn-meta">{{cr.absence.text}}. More than 30% absence means the whole subject must be repeated, even with a passing grade{% if cr.outcome.recorded %} (recorded when the semester closed){% endif %}. Excused absences are not counted.</span></div>
+    <span class="warn-value">{{cr.absence.percent}}</span></div>{% endfor %}
 </div>{% endif %}
 {%- endmacro %}
 
 {% macro subject_summary(rec, link_prefix=None) -%}
-<div class="table-wrap"><table class="table" id="subject-summary"><thead><tr><th>Subject</th><th>Teacher</th><th class="num">Graded</th><th class="num">Course grade</th><th class="center">Letter</th><th>Result</th><th class="num">Attendance</th></tr></thead><tbody>
+<div class="table-wrap"><table class="table" id="subject-summary"><thead><tr><th>Subject</th><th>Teacher</th><th class="num">Graded</th><th class="num">Course grade</th><th class="center">Letter</th><th>Result</th><th class="num">Absence</th><th>Course outcome</th></tr></thead><tbody>
 {% for cr in rec.courses %}<tr>
   <td><span class="strong">{{cr.offering.name}}</span> <span class="code">{{cr.offering.code}}</span><span class="sub">{{cr.offering.label}} · {{cr.offering.group_code_snapshot}}</span></td>
   <td>{{cr.offering.teacher_name or '—'}}</td>
@@ -69,9 +88,9 @@
   <td class="num">{{ course_grade(cr) }}</td>
   <td class="center"><span class="strong">{{cr.letter or '—'}}</span></td>
   <td>{{ result_badge(cr) }}</td>
-  <td class="num">{% if cr.attendance is not none %}<span {% if cr.low_attendance %}style="color:var(--bad);font-weight:650"{% endif %}>{{cr.attendance|pct}}</span>{% else %}<span class="muted">N/A</span>{% endif %}</td></tr>
+  <td class="num">{{ absence_cell(cr.absence) }}</td><td>{{ outcome_badge(cr) }}</td></tr>
 {% endfor %}</tbody>
-{% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" colspan="3" style="padding-left:18px">Overall{% if not rec.final %} <span class="small muted">(provisional)</span>{% endif %}</td><td class="num strong">{{rec.average|pct}}</td><td class="center strong">{{rec.letter or '—'}}</td><td>{{ result_badge(rec) }}</td><td class="num strong">{{rec.attendance|pct}}</td></tr></tfoot>{% endif %}
+{% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" colspan="3" style="padding-left:18px">Overall{% if not rec.final %} <span class="small muted">(provisional)</span>{% endif %}</td><td class="num strong">{{rec.average|pct}}</td><td class="center strong">{{rec.letter or '—'}}</td><td>{{ result_badge(rec) }}</td><td class="num strong">{{ absence_cell(rec.absence) }}</td><td></td></tr></tfoot>{% endif %}
 </table></div>
 {%- endmacro %}
 
@@ -90,13 +109,13 @@
 {%- endmacro %}
 
 {% macro attendance_summary(rec) -%}
-<div class="table-wrap"><table class="table" id="attendance-summary"><thead><tr><th>Subject</th><th class="num">Present</th><th class="num">Absent</th><th class="num">Excused</th><th class="num">Attendance</th><th>Status</th></tr></thead><tbody>
+<div class="table-wrap"><table class="table" id="attendance-summary"><thead><tr><th>Subject</th><th class="num">Present</th><th class="num">Absent</th><th class="num">Excused</th><th class="num">Absence</th><th>Status</th></tr></thead><tbody>
 {% for cr in rec.courses %}<tr><td><span class="strong">{{cr.offering.name}}</span> <span class="code">{{cr.offering.code}}</span></td>
   <td class="num">{{cr.att.present}}</td><td class="num">{{cr.att.absent}}</td><td class="num">{{cr.att.excused}}</td>
-  <td class="num strong">{{cr.attendance|pct}}</td>
-  <td>{% if cr.attendance is none %}<span class="badge plain muted">No lessons counted</span>{% elif cr.low_attendance %}<span class="badge bad">Below 80%</span>{% else %}<span class="badge ok">OK</span>{% endif %}</td></tr>
+  <td class="num">{{ absence_cell(cr.absence) }}</td>
+  <td>{% if cr.absence.state != 'calculated' %}<span class="badge plain muted">{{cr.absence.label}}</span>{% elif cr.absence.retake %}<span class="badge bad">Retake required</span>{% else %}<span class="badge ok">Within 30% limit</span>{% endif %}</td></tr>
 {% endfor %}</tbody>
-{% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" style="padding-left:18px">Overall</td><td class="num strong">{{rec.att.present}}</td><td class="num strong">{{rec.att.absent}}</td><td class="num strong">{{rec.att.excused}}</td><td class="num strong">{{rec.attendance|pct}}</td><td></td></tr></tfoot>{% endif %}
+{% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" style="padding-left:18px">Overall</td><td class="num strong">{{rec.att.present}}</td><td class="num strong">{{rec.att.absent}}</td><td class="num strong">{{rec.att.excused}}</td><td class="num strong">{{ absence_cell(rec.absence) }}</td><td></td></tr></tfoot>{% endif %}
 </table></div>
 {%- endmacro %}
 

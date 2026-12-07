@@ -287,9 +287,49 @@ MIGRATION_V7 = [
 ]
 
 
+# Version 8 (stage 3: absence and retakes). Additive only. A course's weekly schedule counts for absence only once an
+# administrator confirms it is complete (schedule_confirmed_*). course_outcomes records, when a semester is closed, the
+# absence figures, the grade state and the course outcome of each student; reopening the semester supersedes them
+# (kept as history) so they are recalculated on the next close. retake_enrollments is the admin's list of required
+# retakes: one row per recorded outcome (unique), linked to the next-semester enrollment once an admin places the student.
+MIGRATION_V8 = [
+"ALTER TABLE course_offerings ADD COLUMN IF NOT EXISTS schedule_confirmed_at BIGINT",
+"ALTER TABLE course_offerings ADD COLUMN IF NOT EXISTS schedule_confirmed_by BIGINT REFERENCES users(id)",
+"ALTER TABLE course_offerings ADD COLUMN IF NOT EXISTS schedule_confirmed_minutes INTEGER",
+"""CREATE TABLE IF NOT EXISTS course_outcomes (
+ id BIGSERIAL PRIMARY KEY,
+ offering_id BIGINT NOT NULL REFERENCES course_offerings(id),
+ student_id BIGINT NOT NULL REFERENCES users(id),
+ subject_id BIGINT NOT NULL REFERENCES subjects(id),
+ semester_id BIGINT NOT NULL REFERENCES semesters(id),
+ absence_state TEXT NOT NULL CHECK (absence_state IN ('not_set','incomplete','calculated')),
+ missed_minutes INTEGER NOT NULL DEFAULT 0, total_minutes INTEGER NOT NULL DEFAULT 0,
+ retake_required BOOLEAN NOT NULL DEFAULT FALSE,
+ grade_state TEXT NOT NULL DEFAULT '', grade_pct NUMERIC(7,3), grade_passed BOOLEAN,
+ outcome TEXT NOT NULL CHECK (outcome IN ('retake','passed','failed','no_final')),
+ credits NUMERIC(4,1), credits_earned BOOLEAN NOT NULL DEFAULT FALSE,
+ recorded_at BIGINT NOT NULL, recorded_by BIGINT REFERENCES users(id), superseded_at BIGINT)""",
+"CREATE UNIQUE INDEX IF NOT EXISTS one_live_outcome ON course_outcomes(offering_id, student_id) WHERE superseded_at IS NULL",
+"CREATE INDEX IF NOT EXISTS idx_course_outcomes_student ON course_outcomes(student_id, subject_id)",
+"""CREATE TABLE IF NOT EXISTS retake_enrollments (
+ id BIGSERIAL PRIMARY KEY,
+ outcome_id BIGINT NOT NULL UNIQUE REFERENCES course_outcomes(id),
+ student_id BIGINT NOT NULL REFERENCES users(id),
+ subject_id BIGINT NOT NULL REFERENCES subjects(id),
+ from_offering_id BIGINT NOT NULL REFERENCES course_offerings(id),
+ to_offering_id BIGINT REFERENCES course_offerings(id),
+ to_enrollment_id BIGINT REFERENCES course_enrollments(id),
+ status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','enrolled','void')),
+ created_at BIGINT NOT NULL, enrolled_by BIGINT REFERENCES users(id), enrolled_at BIGINT,
+ CHECK ((status='enrolled') = (to_offering_id IS NOT NULL)))""",
+"CREATE INDEX IF NOT EXISTS idx_retake_student ON retake_enrollments(student_id)",
+"CREATE INDEX IF NOT EXISTS idx_retake_to_offering ON retake_enrollments(to_offering_id)",
+]
+
+
 def migrate(c):
     for statement in (MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5 + MIGRATION_V6
-                      + MIGRATION_V7):
+                      + MIGRATION_V7 + MIGRATION_V8):
         c.execute(statement)
 
 
@@ -1124,6 +1164,8 @@ def install(app, db, view, require, guard, now, audit, go):
                                                                      ' (%s)' % source if source != 'individual' else ''))
         return 'created', '%s enrolled in %s. Their academic group and other courses are unchanged.' % (st['full_name'], course)
 
+    app.state.enroll_student = enroll_student
+
     @app.post('/academic/enrollment')
     def create_enrollment(req: Request, offering_id: int = Form(0), student_id: int = Form(0), note: str = Form(''),
                           csrf_token: str = Form(...)):
@@ -1163,6 +1205,9 @@ def install(app, db, view, require, guard, now, audit, go):
                     e['full_name'], sch.describe_conflicts(clash)), back)
             c.execute("UPDATE course_enrollments SET status='withdrawn',ended_at=%s,ended_by=%s WHERE id=%s",
                       (now(), u['id'], enrollment_id))
+            # A retake placement that is withdrawn goes back to "pending" so the admin can place the student again.
+            c.execute("UPDATE retake_enrollments SET status='pending',to_offering_id=NULL,to_enrollment_id=NULL,"
+                      "enrolled_by=NULL,enrolled_at=NULL WHERE to_enrollment_id=%s", (enrollment_id,))
             do_audit(c, u, 'enrollment.withdrawn', enrollment_id, '%s from %s · %s' % (e['full_name'], e['code'],
                                                                                     e['group_code_snapshot']))
         notice(req, '%s withdrawn from %s · %s. Grades and attendance recorded here are kept.' % (
@@ -1283,6 +1328,7 @@ def install(app, db, view, require, guard, now, audit, go):
         back = '/academic/semesters'
         if status not in ('active', 'closed', 'current'):
             raise FormError(400, 'Invalid semester action.', back)
+        recorded = {'retakes': 0}
         with db() as c:
             s = c.execute('SELECT * FROM semesters WHERE id=%s FOR UPDATE', (semester_id,)).fetchone()
             if not s:
@@ -1297,17 +1343,27 @@ def install(app, db, view, require, guard, now, audit, go):
                 if s['status'] == 'closed':
                     raise FormError(409, 'Semester is already closed.', back)
                 c.execute("UPDATE semesters SET status='closed',closed_at=%s WHERE id=%s", (now(), semester_id))
+                import absence
+                recorded = absence.record_outcomes(c, semester_id, u['id'], now())
                 action, msg = 'semester.closed', '%s closed. Its grades are now read-only.'
             else:
                 if s['status'] == 'active':
                     raise FormError(409, 'Semester is already open.', back)
+                import absence
+                reason = absence.reopen_blocker(c, semester_id)
+                if reason:
+                    raise FormError(409, reason, back)
+                absence.supersede_outcomes(c, semester_id, now())
                 c.execute("UPDATE semesters SET status='active',closed_at=NULL WHERE id=%s", (semester_id,))
                 if not current_semester(c):
                     c.execute('UPDATE semesters SET is_current=TRUE WHERE id=%s', (semester_id,))
                 action = 'semester.reopened' if s['status'] == 'closed' else 'semester.opened'
                 msg = '%s reopened. Grade editing is available again.' if s['status'] == 'closed' else '%s opened for grading.'
             do_audit(c, u, action, semester_id, '%s: %s → %s' % (s['label'], s['status'], status))
-        notice(req, msg % s['label'])
+        text = msg % s['label']
+        if status == 'closed' and recorded['retakes']:
+            text += ' %d retake%s required (see Retakes).' % (recorded['retakes'], '' if recorded['retakes'] == 1 else 's')
+        notice(req, text)
         return go(back)
 
     # --------------------------------------------------------------- groups
@@ -1657,13 +1713,16 @@ def install(app, db, view, require, guard, now, audit, go):
             items = [dict(a, score=(gmap.get('%s:%s' % (a['id'], s['id'])) or {}).get('score')) for a in assessments]
             results[s['id']] = perf.course_result(items)
         structure = perf.grading_structure(assessments)
+        import absence
+        with db() as c:
+            absent = {sid: a for (sid, _), a in absence.results(c, [offering_id], [x['id'] for x in students + former]).items()}
         selected = next((a for a in assessments if a['id'] == assessment), None)
         reason = writable_reason(o)
         is_teacher = u['role'] == 'teacher'
         if tab == 'assessments':
             tab = 'prefinal'
         tab = tab if tab in ('students', 'prefinal', 'final', 'grades', 'attendance') else ('grades' if assessment else 'students')
-        return view(req, 'academic_offering', heading=o['subject_name'], offering=o, staff=True, students=students, tab=tab, att=att,
+        return view(req, 'academic_offering', heading=o['subject_name'], offering=o, staff=True, students=students, tab=tab, att=att, absent=absent,
                     former=former, assessments=assessments, gmap=gmap, selected=selected, results=results,
                     structure=structure, prefinal=[a for a in assessments if a['category'] == 'prefinal'],
                     final=structure['final'], legacy=[a for a in assessments if not a['category']],

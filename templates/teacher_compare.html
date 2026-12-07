@@ -1,4 +1,4 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
 {% set nav_active = 'compare' %}{% set page_title = 'Class comparison' %}
 {% block page %}
 <div class="page-head"><div><h1 class="page-title">Class comparison</h1><p class="page-sub">Compare your groups{{ ' in ' ~ sem.label if sem else '' }}. Only the courses you teach are included.</p></div></div>
@@ -10,20 +10,20 @@
     <div class="row"><label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">Semester</span><select name="semester" class="input" style="width:auto">{% for s in semesters %}<option value="{{s.id}}" {{'selected' if sem and s.id==sem.id}}>{{s.label}}</option>{% endfor %}</select></label></div></div>
   <div class="card-body"><div class="check-grid">{% for g in groups %}<label class="check-card"><input type="checkbox" name="group" value="{{g.group_id}}" {{'checked' if g.group_id in selected}}><span><span class="strong">{{g.group_code}}</span>{% if g.deleted %} <span class="badge plain muted">deleted</span>{% endif %}<span class="sub">{{g.subjects}} · {{g.courses}} course{{'s' if g.courses != 1}}</span></span></label>{% endfor %}</div>
     {% if too_few %}<p class="hint mt-12" style="color:var(--bad)">Select at least two groups to compare.</p>{% endif %}</div>
-  <div class="card-foot"><span>Group average = mean of your course averages for that group (each course = mean of the students' weighted course percentages, final or provisional). Attendance = Present ÷ (Present + Absent).</span><button class="btn primary">{{ ui.icon('chart') }}Compare</button></div>
+  <div class="card-foot"><span>Group average = mean of your course averages for that group (each course = mean of the students' weighted course percentages, final or provisional). Absence = unexcused missed ÷ scheduled contact time over confirmed schedules.</span><button class="btn primary">{{ ui.icon('chart') }}Compare</button></div>
 </form>
 {% if rows %}
 <section class="card mb-18"><div class="card-head"><h2 class="card-title">Comparison</h2></div>
-  <div class="table-wrap"><table class="table" id="comparison-table"><thead><tr><th>Group</th><th>Subject(s)</th><th class="num">Students</th><th class="num">Average grade</th><th class="num">Attendance</th></tr></thead><tbody>
+  <div class="table-wrap"><table class="table" id="comparison-table"><thead><tr><th>Group</th><th>Subject(s)</th><th class="num">Students</th><th class="num">Average grade</th><th class="num">Absence</th><th class="num">Retakes</th></tr></thead><tbody>
   {% for r in rows %}<tr><td class="strong">{{r.group.group_code}}</td>
     <td>{% for o, avg in r.course_averages %}<div><span class="code">{{o.code}}</span> {{o.name}} <span class="small muted">· course avg {{avg|pct}}</span></div>{% endfor %}</td>
     <td class="num">{{r.students}}</td><td class="num strong">{{r.average|pct}}</td>
-    <td class="num strong" {% if r.attendance is not none and r.attendance < 80 %}style="color:var(--bad)"{% endif %}>{{r.attendance|pct}}</td></tr>{% endfor %}
+    <td class="num strong">{{ pf.absence_cell(r.absence) }}</td><td class="num">{{r.retakes}}</td></tr>{% endfor %}
   </tbody></table></div>
   <div class="card-foot"><span>Different subjects have different assessments, so compare averages as indicators, not identical measures.</span></div></section>
 <div class="grid cols-2">
   <section class="card"><div class="card-head"><h2 class="card-title">Average grade by group</h2></div><div class="chart-wrap">{{ charts.grades }}</div></section>
-  <section class="card"><div class="card-head"><h2 class="card-title">Attendance by group</h2><span class="small muted">dashed line = 80%</span></div><div class="chart-wrap">{{ charts.attendance }}</div></section>
+  <section class="card"><div class="card-head"><h2 class="card-title">Absence by group</h2><span class="small muted">confirmed schedules only</span></div><div class="chart-wrap">{{ charts.absence }}</div></section>
 </div>
 {% elif not too_few %}<section class="card">{{ ui.empty('Select two or more groups', 'Tick the groups above and click Compare.', 'chart') }}</section>{% endif %}
 {% endif %}

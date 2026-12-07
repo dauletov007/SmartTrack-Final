@@ -29,6 +29,17 @@
 {% if not sem.teaching_weeks %}<div class="banner">{{ ui.icon('info') }}<span>Set the teaching weeks of {{o.label}} first (<a class="textlink" href="/academic/semesters">Semesters → Edit</a>); classes are generated from them.</span></div>
 {% else %}<div class="banner info">{{ ui.icon('info') }}<span>Teaching weeks: {{sem.start_date.strftime('%d %b')}} – {{teaching_end.strftime('%d %b %Y')}} ({{sem.teaching_weeks}} weeks). Scheduled contact time: <strong>{{ (scheduled_min / 60)|num }} h</strong>{% if planned is not none %} of {{planned|num}} h planned{% if (scheduled_min / 60) != (planned|float) %} — {{ ((planned|float) - scheduled_min / 60)|abs|num }} h {{ 'still unscheduled' if (planned|float) > scheduled_min / 60 else 'more than planned' }}{% endif %}{% else %}; planned contact hours are not set for this subject{% endif %}.</span></div>{% endif %}
 
+{% if sem.teaching_weeks and scheduled_min %}{% set gap = (planned is none) or ((planned|float * 60)|round|int != scheduled_min) %}
+<section class="card mb-18" id="confirm-schedule"><div class="card-head"><h2 class="card-title">Absence tracking</h2>
+  {% if o.schedule_confirmed_at %}{{ ui.status('approved','Schedule confirmed') }}{% else %}{{ ui.status('pending','Schedule incomplete') }}{% endif %}</div>
+  <div class="card-body"><p class="small">{% if o.schedule_confirmed_at %}The full semester schedule is confirmed ({{ (o.schedule_confirmed_minutes / 60)|num }} h). Absence % = unexcused missed time ÷ {{ (scheduled_min / 60)|num }} h scheduled; more than 30% means Retake required.{% if o.schedule_confirmed_minutes != scheduled_min %} <strong>The schedule changed since it was confirmed ({{ (o.schedule_confirmed_minutes / 60)|num }} h → {{ (scheduled_min / 60)|num }} h); results already use the current schedule.</strong>{% endif %}
+    {% else %}Until you confirm that the full semester schedule is ready, students see "Schedule incomplete" and no Retake is triggered.{% endif %}
+    {% if gap and not o.schedule_confirmed_at %}<br><strong>Check before confirming:</strong> {{ (scheduled_min / 60)|num }} h scheduled{% if planned is not none %} of {{planned|num}} h planned ({{ (((planned|float) - scheduled_min / 60)|abs)|num }} h {{ 'still unscheduled' if (planned|float) > scheduled_min / 60 else 'over the plan' }}){% else %}; planned contact hours are not set for this subject{% endif %}.{% endif %}</p>
+  {% if not reason %}<form method="post" action="/academic/schedule/confirm" class="row" style="gap:12px;align-items:center">{{ ui.csrf_input() }}<input type="hidden" name="offering_id" value="{{o.id}}">
+    {% if o.schedule_confirmed_at %}<input type="hidden" name="action" value="unconfirm"><button class="btn">Mark schedule incomplete</button>
+    {% else %}<input type="hidden" name="action" value="confirm">{% if gap %}<label class="check"><input type="checkbox" name="acknowledge" value="1"> Confirm anyway</label>{% endif %}<button class="btn primary">Confirm full schedule</button>{% endif %}
+  </form>{% endif %}</div></section>{% endif %}
+
 <section class="card mb-18">
   <div class="card-head"><h2 class="card-title">Weekly slots <span class="count">{{slots|length}}</span></h2></div>
   {% if slots %}<div class="table-wrap"><table class="table"><thead><tr><th>Day</th><th>Time</th><th>Room</th><th>Type</th><th>Weeks</th><th class="num">Classes</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>

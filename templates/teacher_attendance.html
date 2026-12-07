@@ -1,12 +1,12 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
 {% set nav_active = 'attendance' %}{% set page_title = 'Attendance' %}
 {% block page %}
-<div class="page-head"><div><h1 class="page-title">Attendance</h1><p class="page-sub">Record lessons per course: Present, Absent or Excused. Attendance % = Present ÷ (Present + Absent).</p></div></div>
+<div class="page-head"><div><h1 class="page-title">Attendance</h1><p class="page-sub">Open a class from your schedule to mark Present, Absent or Excused. Absence = unexcused missed ÷ scheduled contact time; more than 30% means Retake required.</p></div></div>
 <section class="card">
-  {% if rows %}<div class="table-wrap"><table class="table"><thead><tr><th>Course</th><th>Group</th><th>Semester</th><th class="num">Students</th><th class="num">Lessons</th><th>Last lesson</th><th class="num">Attendance</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+  {% if rows %}<div class="table-wrap"><table class="table"><thead><tr><th>Course</th><th>Group</th><th>Semester</th><th class="num">Students</th><th class="num">Lessons</th><th>Last lesson</th><th class="num">Absence</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
   {% for r in rows %}<tr class="{{'' if r.open else 'muted'}}"><td><span class="strong">{{r.name}}</span> <span class="code">{{r.code}}</span></td><td>{{r.group_code_snapshot}}</td>
     <td>{{r.label}} {% if not r.open %}{{ ui.status('closed','read-only') }}{% endif %}</td><td class="num">{{r.students}}</td><td class="num">{{r.lessons}}</td>
-    <td class="small muted">{{r.last_lesson.strftime('%d %b %Y') if r.last_lesson else '—'}}</td><td class="num strong">{{r.attendance|pct}}</td>
+    <td class="small muted">{{r.last_lesson.strftime('%d %b %Y') if r.last_lesson else '—'}}</td><td class="num">{{ pf.absence_cell(r.absence) }}{% if r.retakes %}<span class="sub"><span class="badge bad">{{r.retakes}} retake{{'s' if r.retakes != 1}}</span></span>{% endif %}</td>
     <td><div class="actions">{% if r.open %}<a class="btn primary sm" href="/academic/offering/{{r.id}}?tab=attendance&date={{today}}">{{ ui.icon('check-square') }}Take attendance</a>{% endif %}
       {% if r.lessons %}<a class="btn sm" href="/academic/offering/{{r.id}}?tab=attendance">{{'Edit lessons' if r.open else 'View'}}</a>{% endif %}</div></td></tr>{% endfor %}
   </tbody></table></div>

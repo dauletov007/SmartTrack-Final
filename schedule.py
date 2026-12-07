@@ -454,7 +454,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                 or (semesters[0] if semesters else None)
             rows = []
             if chosen:
-                rows = c.execute('''SELECT o.id, sub.code, sub.name, sub.contact_hours, o.group_code_snapshot, t.full_name teacher_name,
+                rows = c.execute('''SELECT o.id, o.schedule_confirmed_at, sub.code, sub.name, sub.contact_hours, o.group_code_snapshot, t.full_name teacher_name,
                     ''' + perf.roster_count_sql() + ''' students,
                     (SELECT COUNT(*) FROM class_slots sl WHERE sl.offering_id=o.id AND sl.status='active') slots,
                     (SELECT COUNT(*) FROM class_sessions cs WHERE cs.offering_id=o.id AND cs.status='scheduled') sessions,

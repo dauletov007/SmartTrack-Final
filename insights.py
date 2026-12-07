@@ -127,8 +127,13 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id JOIN semesters s ON s.id=o.semester_id
                 WHERE o.teacher_id=%s ORDER BY (o.status='active' AND s.status='active') DESC, s.start_date DESC, sub.code''',
                                 (u['id'],)).fetchall()
-        rows = [dict(r, attendance=perf.attendance_pct(r['present'], r['absent']),
-                     open=(r['status'] == 'active' and r['semester_status'] == 'active')) for r in courses]
+            import absence
+            rows = []
+            for r in courses:
+                ids = [x['id'] for x in perf.offering_roster(c, r['id'])]
+                res = absence.results(c, [r['id']], ids)
+                rows.append(dict(r, absence=absence.pool(res.values()), retakes=sum(1 for a in res.values() if a['retake']),
+                                 open=(r['status'] == 'active' and r['semester_status'] == 'active')))
         return view(req, 'teacher_attendance', heading='Attendance', rows=rows, today=date.today().isoformat())
 
     # ------------------------------------------------------------------ US14 / US15 / US16: student views
@@ -286,12 +291,11 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                     offs = perf.group_offerings(c, g['group_id'], sem['id'], u['id'])
                     s = perf.group_summary(c, g['group_id'], offs)
                     rows.append({'group': g, 'offerings': offs, 'students': len(s['students']), 'average': s['average'],
-                                 'attendance': s['attendance'], 'att': s['att'], 'course_averages': s['course_averages']})
+                                 'absence': s['absence'], 'retakes': s['retakes'], 'course_averages': s['course_averages']})
         charts = {}
         if rows:
             charts['grades'] = bar_chart([(r['group']['group_code'], r['average']) for r in rows], 'Average grade by group')
-            charts['attendance'] = bar_chart([(r['group']['group_code'], r['attendance']) for r in rows],
-                                             'Attendance by group', threshold=perf.LOW_ATTENDANCE_THRESHOLD)
+            charts['absence'] = bar_chart([(r['group']['group_code'], r['absence']['ratio']) for r in rows], 'Absence by group')
         return view(req, 'teacher_compare', heading='Class comparison', semesters=semesters, sem=sem, groups=groups,
                     selected=[g['group_id'] for g in selected], rows=rows, charts=charts,
                     too_few=len(group) == 1 or (bool(group) and len(selected) < 2))

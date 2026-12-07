@@ -641,6 +641,8 @@ from insights import install_insights, dashboard_charts
 install_insights(app,db,view,require,guard,now,audit,go)
 from schedule import install_schedule
 install_schedule(app,db,view,require,guard,now,audit,go)
+from absence import install_absence
+install_absence(app,db,view,require,guard,now,audit,go)
 tpl.env.globals['dashboard_charts']=dashboard_charts
 
 def check_schema():
