@@ -216,9 +216,38 @@ Run `create-admin` only once.
 
 ### Email
 
-Every login needs an emailed code, so **SMTP must be configured to sign in**. With `DEVELOPMENT_EMAIL=1` and no SMTP, registration and reset codes are printed in the terminal, but login codes are never printed or logged (the terminal only notes that one was issued).
-For real email (e.g. Gmail with an App Password), set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
-`SMTP_FROM`, `SMTP_PASSWORD` and `ADMIN_EMAIL` in `.env`. Never commit `.env`.
+Every login needs an emailed code, so **an email transport must be configured to sign in**. `EMAIL_PROVIDER` picks it; if it is unset, the first configured one in this order is used:
+
+| Transport | Use | Variables |
+|---|---|---|
+| `brevo` (HTTPS) | Hosts that block SMTP ports, such as Render Free. Works with one verified sender address, no domain needed | `BREVO_API_KEY`, `EMAIL_FROM`, optional `EMAIL_FROM_NAME` |
+| `resend` (HTTPS) | Same, if you own a domain verified in Resend | `RESEND_API_KEY`, `EMAIL_FROM`, optional `EMAIL_FROM_NAME` |
+| `smtp` | Local use (e.g. Gmail with an App Password) | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` |
+| `console` | Local testing only (`DEVELOPMENT_EMAIL=1`): registration and reset codes are printed; login codes never are | — |
+
+`ADMIN_EMAIL` receives teacher approval requests with any transport. Failed deliveries are logged with the reason only (for example "Email API answered HTTP 401"), never with the code. Never commit `.env` or API keys.
+
+#### Render Free: send email over HTTPS with Brevo
+
+Render Free blocks outbound SMTP (ports 25, 465 and 587), so use the HTTPS API (port 443).
+
+1. Create a free Brevo account and complete the account profile (Brevo may review a new account before it can send).
+2. Add the sender: **Settings → Senders, domains & dedicated IPs → Senders → Add a sender**. Enter the name "SmartTrack" and the address that should appear as the sender, then confirm it with the code or link Brevo emails to that address.
+3. Create the key: **Settings → SMTP & API → API keys → Generate a new API key** (name it e.g. "smarttrack-render"). Copy it once; Brevo does not show it again.
+4. In **Render → your service → Environment**, add:
+
+   | Key | Value |
+   |---|---|
+   | `EMAIL_PROVIDER` | `brevo` |
+   | `BREVO_API_KEY` | the key from step 3 |
+   | `EMAIL_FROM` | the verified sender address from step 2 |
+   | `EMAIL_FROM_NAME` | `SmartTrack` |
+   | `ADMIN_EMAIL` | the address that receives teacher approval codes |
+
+   Remove `DEVELOPMENT_EMAIL` there (or leave it unset). The SMTP variables can stay or be removed; with `EMAIL_PROVIDER=brevo` they are not used.
+5. Save. Render applies the variables on the next deploy.
+
+A free mailbox (Gmail, Outlook…) as the sender works but can land in spam, because the message is sent by Brevo's servers on that mailbox's behalf. A domain you own, authenticated in Brevo (**Senders, domains & dedicated IPs → Domains**), delivers best.
 
 ## Security
 
@@ -349,7 +378,7 @@ $env:DATABASE_URL = "postgresql://smarttrack_user:CHOOSE_A_STRONG_PASSWORD@local
 $env:DEVELOPMENT_EMAIL = "1"
 ```
 
-`DEVELOPMENT_EMAIL=1` prints registration and reset codes in the terminal when SMTP is not configured. Login codes are deliberately not printed; use SMTP, or the automated tests (SMTP mocked).
+`DEVELOPMENT_EMAIL=1` prints registration and reset codes in the terminal when no email transport is configured. Login codes are deliberately not printed; configure SMTP or Brevo/Resend (see Email above), or use the automated tests (email mocked).
 
 **Optional — keep the settings in `.env`** (Git-ignored): copy the template once, edit `.env` in VS Code, then load
 it in each new terminal. `start-env.sh` is for macOS/zsh only; this line does the same in PowerShell:

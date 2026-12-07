@@ -94,18 +94,69 @@ def setup():
         from academic import migrate
         migrate(c)
 
+# --- Email delivery ------------------------------------------------------------------------------------------------
+# EMAIL_PROVIDER chooses the transport: 'brevo' or 'resend' (HTTPS API on port 443, works where SMTP ports are blocked,
+# e.g. Render Free), 'smtp' (local use), or 'console' (DEVELOPMENT_EMAIL, local testing). Unset: the first one configured
+# in that order. A failed delivery raises an exception whose text never contains the message body (one-time codes).
+EMAIL_TIMEOUT=15
+EMAIL_API_URLS={'brevo':'https://api.brevo.com/v3/smtp/email','resend':'https://api.resend.com/emails'}
+
+class EmailError(RuntimeError):
+    pass
+
+def email_provider():
+    chosen=os.getenv('EMAIL_PROVIDER','').strip().lower()
+    if chosen:
+        if chosen not in ('brevo','resend','smtp','console'):raise EmailError('Unknown EMAIL_PROVIDER %r (use brevo, resend, smtp or console)'%chosen)
+        return chosen
+    if os.getenv('BREVO_API_KEY'):return 'brevo'
+    if os.getenv('RESEND_API_KEY'):return 'resend'
+    if os.getenv('SMTP_HOST') and os.getenv('SMTP_USER') and os.getenv('SMTP_PASSWORD'):return 'smtp'
+    if os.getenv('DEVELOPMENT_EMAIL')=='1':return 'console'
+    return ''
+
+def _post_json(url,headers,payload):
+    import urllib.request, urllib.error
+    req=urllib.request.Request(url,data=json.dumps(payload).encode('utf-8'),method='POST',
+                               headers={'Content-Type':'application/json','Accept':'application/json','User-Agent':'SmartTrack',**headers})
+    try:
+        with urllib.request.urlopen(req,timeout=EMAIL_TIMEOUT) as r:
+            if r.status>=300:raise EmailError('Email API answered HTTP %d'%r.status)
+    except urllib.error.HTTPError as e:
+        raise EmailError('Email API answered HTTP %d'%e.code) from None      # the response may echo the request: not kept
+    except urllib.error.URLError as e:
+        raise EmailError('Email API unreachable (%s)'%type(e.reason).__name__) from None
+
+def _api_sender(provider):
+    address=os.getenv('EMAIL_FROM','').strip()
+    if not address:raise EmailError('Set EMAIL_FROM to the verified sender address for %s'%provider)
+    return address,os.getenv('EMAIL_FROM_NAME','SmartTrack').strip() or 'SmartTrack'
+
 def send_mail(to,subject,body,secret=False):
-    """secret=True: the body holds a one-time code. It is sent by SMTP only and never printed (not even in development)."""
-    host=os.getenv('SMTP_HOST',''); user=os.getenv('SMTP_USER','');pw=os.getenv('SMTP_PASSWORD','')
-    if host and user and pw:
+    """Send one plain-text email. secret=True: the body holds a one-time code; it is never printed or logged."""
+    provider=email_provider()
+    if provider=='brevo':
+        key=os.getenv('BREVO_API_KEY','')
+        if not key:raise EmailError('Set BREVO_API_KEY')
+        address,name=_api_sender('Brevo')
+        _post_json(EMAIL_API_URLS['brevo'],{'api-key':key},
+                   {'sender':{'email':address,'name':name},'to':[{'email':to}],'subject':subject,'textContent':body})
+    elif provider=='resend':
+        key=os.getenv('RESEND_API_KEY','')
+        if not key:raise EmailError('Set RESEND_API_KEY')
+        address,name=_api_sender('Resend')
+        _post_json(EMAIL_API_URLS['resend'],{'Authorization':'Bearer '+key},
+                   {'from':'%s <%s>'%(name,address),'to':[to],'subject':subject,'text':body})
+    elif provider=='smtp':
+        host=os.getenv('SMTP_HOST','');user=os.getenv('SMTP_USER','');pw=os.getenv('SMTP_PASSWORD','')
         msg=EmailMessage();msg['From']=os.getenv('SMTP_FROM',user);msg['To']=to;msg['Subject']=subject;msg.set_content(body)
-        with smtplib.SMTP(host,int(os.getenv('SMTP_PORT','587')),timeout=15) as s:
+        with smtplib.SMTP(host,int(os.getenv('SMTP_PORT','587')),timeout=EMAIL_TIMEOUT) as s:
             s.starttls(context=ssl.create_default_context());s.login(user,pw);s.send_message(msg)
-    elif os.getenv('DEVELOPMENT_EMAIL')=='1':
+    elif provider=='console':
         if secret:
-            print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n(body hidden: it contains a one-time code; configure SMTP to receive it)\n',flush=True);return
+            print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n(body hidden: it contains a one-time code; configure an email provider to receive it)\n',flush=True);return
         print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n'+body+'\n',flush=True)
-    else:raise RuntimeError('Email not configured: set SMTP credentials or DEVELOPMENT_EMAIL=1 (local testing only)')
+    else:raise EmailError('Email not configured: set BREVO_API_KEY or RESEND_API_KEY (HTTPS), SMTP credentials, or DEVELOPMENT_EMAIL=1 (local testing only)')
 
 def issue_code(c,uid,purpose,minutes=10):
     c.execute('UPDATE codes SET consumed=TRUE WHERE user_id=%s AND purpose=%s AND NOT consumed',(uid,purpose))
@@ -249,7 +300,7 @@ def register(req:Request,full_name:str=Form(...),email:str=Form(...),password:st
     try:send_mail(email,'SmartTrack — email verification',f'Your SmartTrack verification code is: {code}\nValid for 10 minutes. Do not share it.')
     except Exception:
         logger.exception('Registration email delivery failed')
-        return view(req,'message',heading='Account created',message='Email delivery failed. Check SMTP settings and use Resend code on the verification page.',next_url=email_step('/verify', email))
+        return view(req,'message',heading='Account created',message='Email delivery failed. Check the email settings and use Resend code on the verification page.',next_url=email_step('/verify', email))
     return go(email_step('/verify', email))
 @app.get('/verify')
 def verify_page(req:Request,email:str=''):return view(req,'verify',email=email)
@@ -328,7 +379,7 @@ def send_login_code(u,resend=False):
     try:
         send_mail(u['email'],'SmartTrack — login code',f'Your SmartTrack login code is: {code}\nValid for {LOGIN_CODE_MINUTES} minutes and works once. If this was not you, change your password.',secret=True)
     except Exception as e:
-        logger.error('Login code email delivery failed (%s)',type(e).__name__)   # no code, no message text
+        logger.error('Login code email delivery failed (%s)',str(e) if isinstance(e,EmailError) else type(e).__name__)   # never the code
         with db() as c:c.execute('DELETE FROM codes WHERE id=%s',(code_id,))      # an undelivered code must not count or stay valid
         return 'failed'
     return 'sent'
