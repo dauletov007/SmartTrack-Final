@@ -3,7 +3,7 @@
 Every page and report (gradebook, student grades, dashboard, parent views, warnings, PDF/XLSX reports,
 class comparison, course summaries) uses these functions, so the same input always gives the same number.
 
-University grading policy (fixed for every course):
+SmartTrack grading policy (fixed for every course):
   * Pre-Final  = 60 % of the course grade, spread by the teacher over one or more Pre-Final assessments
                  (each has its own weight; together they may not exceed 60 %).
   * Final Exam = exactly one assessment per course with a fixed weight of 40 %.

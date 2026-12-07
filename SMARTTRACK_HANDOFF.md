@@ -560,3 +560,4 @@ when they do, update the tests to the new rule rather than deleting coverage.
    - Tell the owner how to unpack and run it on macOS: `/usr/bin/python3`, `source start-env.sh`, `init-db` after a backup if the schema changed.
 7. **Owner communication:** the owner writes mostly in Russian (sometimes English prompts); reply in the language they use.
    Give terminal commands one per code block.
+- **Branding:** the site, repository, docs and demo data use only the SmartTrack name; `tests/test_branding.py` fails if any institution-specific name or domain appears in tracked files, commit messages or public pages. Use fictional data in examples.
