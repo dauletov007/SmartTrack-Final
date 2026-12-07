@@ -216,7 +216,7 @@ Run `create-admin` only once.
 
 ### Email
 
-For local testing, set `DEVELOPMENT_EMAIL=1` and leave SMTP empty: codes are printed in the terminal.
+Every login needs an emailed code, so **SMTP must be configured to sign in**. With `DEVELOPMENT_EMAIL=1` and no SMTP, registration and reset codes are printed in the terminal, but login codes are never printed or logged (the terminal only notes that one was issued).
 For real email (e.g. Gmail with an App Password), set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
 `SMTP_FROM`, `SMTP_PASSWORD` and `ADMIN_EMAIL` in `.env`. Never commit `.env`.
 
@@ -349,7 +349,7 @@ $env:DATABASE_URL = "postgresql://smarttrack_user:CHOOSE_A_STRONG_PASSWORD@local
 $env:DEVELOPMENT_EMAIL = "1"
 ```
 
-`DEVELOPMENT_EMAIL=1` prints verification codes in the terminal when SMTP is not configured.
+`DEVELOPMENT_EMAIL=1` prints registration and reset codes in the terminal when SMTP is not configured. Login codes are deliberately not printed; use SMTP, or the automated tests (SMTP mocked).
 
 **Optional — keep the settings in `.env`** (Git-ignored): copy the template once, edit `.env` in VS Code, then load
 it in each new terminal. `start-env.sh` is for macOS/zsh only; this line does the same in PowerShell:

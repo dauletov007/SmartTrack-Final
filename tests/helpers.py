@@ -78,15 +78,58 @@ def csrf_of(text):
     return m.group(1)
 
 
+class Outbox:
+    """Replaces app.send_mail for a block: records every message instead of sending it (SMTP is mocked)."""
+
+    def __init__(self, fail=False):
+        self.messages = []
+        self.fail = fail
+
+    def __enter__(self):
+        self._orig = app.send_mail
+
+        def fake(to, subject, body, secret=False):
+            if self.fail:
+                raise ConnectionRefusedError('mock SMTP down')
+            self.messages.append({'to': to, 'subject': subject, 'body': body, 'secret': secret})
+        app.send_mail = fake
+        return self
+
+    def __exit__(self, *exc):
+        app.send_mail = self._orig
+
+    def last_code(self):
+        m = re.search(r'login code is: (\d{6})', self.messages[-1]['body'])
+        assert m, 'no login code in the last mail'
+        return m.group(1)
+
+
+def start_login(client, email, password=PASSWORD):
+    """Step 1: POST email + password. Returns the response (no redirect followed)."""
+    r = client.get('/login')
+    return client.post('/login', data={'email': email, 'password': password, 'csrf_token': csrf_of(r.text)},
+                       follow_redirects=False)
+
+
+def submit_code(client, code):
+    page = client.get('/login/code')
+    return client.post('/login/code', data={'code': code, 'csrf_token': csrf_of(page.text)}, follow_redirects=False)
+
+
 class Session:
-    """A logged-in browser session."""
+    """A logged-in browser session (password step, then the emailed code, with SMTP mocked)."""
 
     def __init__(self, email):
         self.email = email
         self.client = TestClient(app.app)
-        r = self.client.get('/login')
-        r = self.client.post('/login', data={'email': email, 'password': PASSWORD, 'csrf_token': csrf_of(r.text)},
-                             follow_redirects=False)
+        # Tests open many sessions for one account; clear earlier login codes so the hourly send limit
+        # (covered separately in test_login_code.py) does not interfere.
+        with app.db() as c:
+            c.execute("DELETE FROM codes WHERE purpose='login' AND user_id=(SELECT id FROM users WHERE email=%s)", (email,))
+        with Outbox() as box:
+            r = start_login(self.client, email)
+            assert r.status_code == 303 and r.headers['location'] == '/login/code', (email, r.status_code, r.text[:300])
+            r = submit_code(self.client, box.last_code())
         assert r.status_code == 303 and r.headers['location'] == '/dashboard', (email, r.status_code, r.text[:300])
         self.token = csrf_of(self.client.get('/dashboard').text)
 

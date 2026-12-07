@@ -94,13 +94,16 @@ def setup():
         from academic import migrate
         migrate(c)
 
-def send_mail(to,subject,body):
+def send_mail(to,subject,body,secret=False):
+    """secret=True: the body holds a one-time code. It is sent by SMTP only and never printed (not even in development)."""
     host=os.getenv('SMTP_HOST',''); user=os.getenv('SMTP_USER','');pw=os.getenv('SMTP_PASSWORD','')
     if host and user and pw:
         msg=EmailMessage();msg['From']=os.getenv('SMTP_FROM',user);msg['To']=to;msg['Subject']=subject;msg.set_content(body)
         with smtplib.SMTP(host,int(os.getenv('SMTP_PORT','587')),timeout=15) as s:
             s.starttls(context=ssl.create_default_context());s.login(user,pw);s.send_message(msg)
     elif os.getenv('DEVELOPMENT_EMAIL')=='1':
+        if secret:
+            print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n(body hidden: it contains a one-time code; configure SMTP to receive it)\n',flush=True);return
         print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n'+body+'\n',flush=True)
     else:raise RuntimeError('Email not configured: set SMTP credentials or DEVELOPMENT_EMAIL=1 (local testing only)')
 
@@ -294,10 +297,55 @@ def teacher_approval(req:Request,email:str=Form(...),code:str=Form(...),csrf_tok
         c.execute("UPDATE users SET teacher_status='approved' WHERE id=%s",(u['id'],))
     return view(req,'message',heading='Teacher approved',message='Your teacher account is now active. Please log in.',next_url='/login')
 @app.get('/login')
-def login_page(req:Request):return view(req,'login')
+def login_page(req:Request):
+    req.session.pop('pending',None)   # opening the form again abandons an unfinished code step
+    return view(req,'login')
+
+# --- Login code (second step of every new login) -------------------------------------------------------------------
+# After a valid password and the usual account checks a one-time code goes to the account's verified email. The session
+# is created only when the code is verified; until then the browser holds only a signed "pending" marker that grants
+# nothing. Login codes use their own purpose ('login') so they can never be confused with registration ('email') or
+# password reset ('reset') codes; issue_code() invalidates the previous code, use_code() makes a code single-use.
+LOGIN_CODE_MINUTES=5          # short-lived
+LOGIN_SEND_COOLDOWN=60        # seconds between resends
+LOGIN_SENDS_PER_HOUR=5        # codes per account per hour (first send and resends together)
+LOGIN_VERIFY_FAILS=5          # wrong codes per 15 minutes before verification is locked for the account
+LOGIN_PENDING_SECONDS=600
+
+def mask_email(email):
+    name,_,domain=email.partition('@')
+    return (name[:1]+'***' if len(name)>1 else name+'***')+'@'+domain
+
+def send_login_code(u,resend=False):
+    """Issue and email a login code. Returns 'sent', 'wait', 'limit' or 'failed'. The code is never logged."""
+    with db() as c:
+        last=c.execute("SELECT created_at FROM codes WHERE user_id=%s AND purpose='login' ORDER BY id DESC LIMIT 1",(u['id'],)).fetchone()
+        if resend and last and now()-last['created_at']<LOGIN_SEND_COOLDOWN:return 'wait'
+        sent=c.execute("SELECT COUNT(*) n FROM codes WHERE user_id=%s AND purpose='login' AND created_at>%s",(u['id'],now()-3600)).fetchone()['n']
+        if sent>=LOGIN_SENDS_PER_HOUR:return 'limit'
+        code=issue_code(c,u['id'],'login',LOGIN_CODE_MINUTES)
+        code_id=c.execute("SELECT id FROM codes WHERE user_id=%s AND purpose='login' ORDER BY id DESC LIMIT 1",(u['id'],)).fetchone()['id']
+    try:
+        send_mail(u['email'],'SmartTrack — login code',f'Your SmartTrack login code is: {code}\nValid for {LOGIN_CODE_MINUTES} minutes and works once. If this was not you, change your password.',secret=True)
+    except Exception as e:
+        logger.error('Login code email delivery failed (%s)',type(e).__name__)   # no code, no message text
+        with db() as c:c.execute('DELETE FROM codes WHERE id=%s',(code_id,))      # an undelivered code must not count or stay valid
+        return 'failed'
+    return 'sent'
+
+def pending_login(req):
+    p=req.session.get('pending')
+    if not isinstance(p,dict) or now()-int(p.get('at',0))>LOGIN_PENDING_SECONDS:
+        req.session.pop('pending',None);return None
+    return p
+
+def login_code_view(req,u,**extra):
+    return view(req,'login_code',masked=mask_email(u['email']),**extra)
+
 @app.post('/login')
 def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);email=email.strip().lower()
+    req.session.pop('pending',None)
     with db() as c:
         a=c.execute('SELECT * FROM login_attempts WHERE email=%s',(email,)).fetchone()
         if a and a['count']>=5 and now()-a['last_at']<900:return view(req,'login',error='Too many attempts. Try again in 15 minutes.')
@@ -310,8 +358,51 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
     if u['blocked']:return view(req,'login',error='This account is blocked.')
     if not u['verified']:return go(email_step('/verify', email))
     if u['role']=='teacher' and u['teacher_status']!='approved':return go(email_step('/teacher-approval', email))
+    result=send_login_code(u)
+    if result=='failed':return view(req,'login',error='We could not send the login code. You are not signed in. Please try again in a moment.')
+    if result=='limit':return view(req,'login',error='Too many login codes were requested. Try again in an hour.')
+    req.session['pending']={'uid':u['id'],'sv':u['session_version'],'at':now()}
+    return go('/login/code')
+
+@app.get('/login/code')
+def login_code_page(req:Request):
+    p=pending_login(req)
+    if not p:return go('/login')
+    with db() as c:u=c.execute('SELECT email FROM users WHERE id=%s',(p['uid'],)).fetchone()
+    if not u:return go('/login')
+    return login_code_view(req,u)
+
+@app.post('/login/code')
+def login_code(req:Request,code:str=Form(...),csrf_token:str=Form(...)):
+    guard(req,csrf_token);p=pending_login(req)
+    if not p:return go('/login')
+    key=f"logincode:{p['uid']}"
+    with db() as c:
+        u=c.execute('SELECT * FROM users WHERE id=%s',(p['uid'],)).fetchone()
+        if not u or u['blocked'] or not u['verified'] or u['session_version']!=p['sv'] or (u['role']=='teacher' and u['teacher_status']!='approved'):
+            req.session.pop('pending',None);return view(req,'login',error='Please log in again.')
+        a=c.execute('SELECT * FROM login_attempts WHERE email=%s',(key,)).fetchone()
+        if a and a['count']>=LOGIN_VERIFY_FAILS and now()-a['last_at']<900:
+            return login_code_view(req,u,error='Too many wrong codes. Try again in 15 minutes.')
+        if not use_code(c,u['id'],'login',code):
+            c.execute('INSERT INTO login_attempts(email,count,last_at) VALUES(%s,1,%s) ON CONFLICT(email) DO UPDATE SET count=CASE WHEN login_attempts.last_at<%s THEN 1 ELSE login_attempts.count+1 END,last_at=%s',(key,now(),now()-900,now()))
+            return login_code_view(req,u,error='Wrong or expired code. Check the latest email or request a new code.')
+        c.execute('DELETE FROM login_attempts WHERE email=%s',(key,))
     language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
     return go('/dashboard')
+
+@app.post('/login/code/resend')
+def login_code_resend(req:Request,csrf_token:str=Form(...)):
+    guard(req,csrf_token);p=pending_login(req)
+    if not p:return go('/login')
+    with db() as c:u=c.execute('SELECT * FROM users WHERE id=%s',(p['uid'],)).fetchone()
+    if not u or u['blocked'] or not u['verified'] or u['session_version']!=p['sv']:
+        req.session.pop('pending',None);return go('/login')
+    result=send_login_code(u,resend=True)
+    if result=='sent':return login_code_view(req,u,notice='A new code was sent. Earlier codes no longer work.')
+    if result=='wait':return login_code_view(req,u,error='Wait %d seconds before requesting another code.'%LOGIN_SEND_COOLDOWN)
+    if result=='limit':return login_code_view(req,u,error='Too many codes were requested. Try again in an hour.')
+    return login_code_view(req,u,error='We could not send the code. Please try again in a moment.')
 @app.post('/logout')
 def logout(req:Request,csrf_token:str=Form(...)):
     guard(req,csrf_token);req.session.clear();return go('/')
