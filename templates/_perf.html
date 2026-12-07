@@ -126,3 +126,34 @@
 </tbody></table></div>
 {% else %}{{ ui.empty('No attendance recorded', 'Lessons appear here once a teacher records attendance.', 'check-square') }}{% endif %}
 {%- endmacro %}
+
+{# GPA (student only). g = gpa.summarize(); text for each state comes from gpa.py, never calculated here. #}
+{% macro gpa_note(g, lang='en') -%}
+{%- if g.status == 'incomplete' -%}{{ ('Не указаны кредиты: ' if lang == 'ru' else 'Credits missing for ') ~ g.missing|join(', ') }}
+{%- elif g.status == 'none' -%}{{ 'Нет завершённых курсов' if lang == 'ru' else 'No finalized courses yet' }}
+{%- else -%}{{ g.courses }} {{ ('курс(ов)' if lang == 'ru' else ('course' if g.courses == 1 else 'courses')) }} · {{ g.credits|num }} {{ 'кредитов' if lang == 'ru' else 'credits' }}{%- endif -%}
+{%- endmacro %}
+
+{% macro gpa_cards(gpa, sem, lang='en') -%}
+<section class="stats four" id="gpa-cards" aria-label="GPA">
+  <div class="stat" id="gpa-semester"><span class="stat-label">{{ ui.icon('chart') }}{{ 'GPA семестра' if lang == 'ru' else 'Semester GPA' }}{% if sem %} · {{sem.label}}{% endif %}</span><span class="stat-value">{{ gpa.semester.text }}</span><span class="stat-note">{{ gpa_note(gpa.semester, lang) }}</span></div>
+  <div class="stat" id="gpa-cumulative"><span class="stat-label">{{ ui.icon('chart') }}{{ 'Совокупный GPA' if lang == 'ru' else 'Cumulative GPA' }}</span><span class="stat-value">{{ gpa.cumulative.text }}</span><span class="stat-note">{{ gpa_note(gpa.cumulative, lang) }}</span></div>
+</section>
+{%- endmacro %}
+
+{% macro gpa_table(gpa, lang='en') -%}
+{% set ru = lang == 'ru' %}
+{% if gpa.semester_rows %}<div class="table-wrap"><table class="table" id="gpa-table"><thead><tr><th>{{ 'Предмет' if ru else 'Subject' }}</th><th class="num">{{ 'Итог, %' if ru else 'Final %' }}</th><th class="center">{{ 'Буква' if ru else 'Letter' }}</th><th class="num">{{ 'Баллы' if ru else 'Grade points' }}</th><th class="num">{{ 'Кредиты' if ru else 'Credits' }}</th><th>{{ 'Учитывается в GPA' if ru else 'Counts toward GPA' }}</th></tr></thead><tbody>
+{% for r in gpa.semester_rows %}<tr>
+  <td><span class="strong">{{r.name}}</span> <span class="code">{{r.code}}</span></td>
+  <td class="num">{% if r.final %}{{r.percent|pct}}{% elif r.percent is not none %}{{r.percent|pct}} <span class="badge plain muted">{{ 'предв.' if ru else 'provisional' }}</span>{% else %}—{% endif %}</td>
+  <td class="center"><span class="strong">{{ r.letter or '—' }}</span></td>
+  <td class="num">{{ '%.2f'|format(r.points) if r.points is not none else '—' }}</td>
+  <td class="num">{{ r.credits|num if r.credits is not none else '—' }}</td>
+  <td>{% if r.status == 'counts' %}<span class="badge ok">{{ 'Да' if ru else 'Yes' }}</span>{% if r.reason == 'attendance' %}<span class="sub">{{ 'Пересдача курса: итог F' if ru else 'Retake required: counted as F' }}</span>{% endif %}
+    {%- elif r.status == 'missing_credits' %}<span class="badge warn">{{ 'Неполно' if ru else 'Incomplete' }}</span><span class="sub">{{ 'Кредиты не указаны' if ru else 'Credits not set' }}</span>
+    {%- elif r.status == 'replaced' %}<span class="badge plain muted">{{ 'Нет' if ru else 'No' }}</span><span class="sub">{{ ('Заменён повторным курсом: ' if ru else 'Replaced by a later attempt: ') ~ r.replaced_by }}</span>
+    {%- else %}<span class="badge plain muted">{{ 'Нет' if ru else 'No' }}</span><span class="sub">{{ 'Курс не завершён' if ru else 'Not finished' }}</span>{% endif %}</td></tr>
+{% endfor %}</tbody></table></div>
+{% else %}{{ ui.empty('Нет курсов в этом семестре' if ru else 'No courses in this semester', '', 'chart') }}{% endif %}
+{%- endmacro %}

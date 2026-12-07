@@ -1,7 +1,7 @@
 # SmartTrack — Technical handoff (US1–US21)
 
 > **Update 2026-11-20 — final refinement done.** The "next development phase" in §9 has been implemented:
-> assessment approval retired, weighted grading (Pre-Final 60 % / Final Exam 40 %, Pass ≥ 50 %, letters A–E/F),
+> assessment approval retired, weighted grading (Pre-Final 60 % / Final Exam 40 %, Pass ≥ 50 %, letters A…D, FX, F with GPA (Stage 4)),
 > permanent assessment and user deletion, teacher sidebar reduced, `MIGRATION_V4`. Where this file disagrees with
 > [`docs/archive/SMARTTRACK_FINAL_REFINEMENT.md`](docs/archive/SMARTTRACK_FINAL_REFINEMENT.md) (e.g. §4 grading formulas, §5 sidebar, §6 test counts — now 132), that file wins.
 
@@ -266,7 +266,7 @@ checks that the `.sql` files contain the V2 statements; regenerate the `.sql` fi
 - **Assessment %** = score ÷ max × 100. Only approved assessments with max > 0 count.
 - **Subject average** = **mean of the percentages of graded assessments**. Ungraded assessments are **ignored** (never zero). With no graded work the average is `None`, shown as **N/A**.
 - **Overall average** = mean of the existing subject averages.
-- **Letters:** `LETTER_SCALE` A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, F < 60.
+- **Letters and GPA:** `gpa.GRADE_TABLE` (see README, Stage 4); `gpa.py` owns letters, grade points and GPA.
 - **Pass:** `PASS_THRESHOLD` average ≥ 60.
 - **GPA:** none; not shown. No GPA policy exists.
 - **Low-performance alert:** a subject average **< 60** (`LOW_GRADE_THRESHOLD`), strictly below.

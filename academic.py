@@ -326,10 +326,19 @@ MIGRATION_V8 = [
 "CREATE INDEX IF NOT EXISTS idx_retake_to_offering ON retake_enrollments(to_offering_id)",
 ]
 
+# Version 9 (stage 4: GPA). Additive only. GPA uses the credits of the course attempt, so a later change of a subject's
+# credits must not rewrite history: credits_frozen keeps the credits of a course whose semester is closed. Existing closed
+# semesters are frozen once with the credits the subject has now; unknown (NULL) credits stay NULL, never invented.
+MIGRATION_V9 = [
+"ALTER TABLE course_offerings ADD COLUMN IF NOT EXISTS credits_frozen NUMERIC(4,1)",
+"""UPDATE course_offerings o SET credits_frozen=sub.credits FROM subjects sub, semesters s
+ WHERE sub.id=o.subject_id AND s.id=o.semester_id AND s.status='closed' AND o.credits_frozen IS NULL AND sub.credits IS NOT NULL""",
+]
+
 
 def migrate(c):
     for statement in (MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5 + MIGRATION_V6
-                      + MIGRATION_V7 + MIGRATION_V8):
+                      + MIGRATION_V7 + MIGRATION_V8 + MIGRATION_V9):
         c.execute(statement)
 
 
@@ -711,6 +720,8 @@ def overview_data(c, u, semester=0):
         out['perf_semesters'] = semesters
         out['perf_semester'] = sem
         out['perf'] = perf.student_record(c, u['id'], sem['id']) if sem else perf.build_record(c, u['id'], [])
+        import gpa as gpa_rules
+        out['gpa'] = gpa_rules.student_gpa(c, u['id'], sem['id'] if sem else None)       # the student's own GPA only
     elif u['role'] == 'parent':
         kids = c.execute('''SELECT u.id,u.full_name,u.email FROM parent_links l JOIN users u ON u.id=l.student_id
             WHERE l.parent_id=%s AND u.role='student' ORDER BY u.full_name''', (u['id'],)).fetchall()

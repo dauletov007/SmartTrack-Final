@@ -184,11 +184,11 @@ def test_us14_grades_table_filters_summary_and_isolation():
     # MATH provisional: (90% × 30 + 50% × 30) / 60 = 70%; CS provisional 90%; overall mean = 80%.
     # Nothing is final yet, so no letter and no Pass/Fail is shown.
     assert '70%' in summary and '90%' in summary and '80%' in summary and 'provisional' in summary
-    assert '>C<' not in summary and '>A<' not in summary and 'In progress' in summary and '>Pass<' not in summary
-    # Grading the Final Exam completes MATH: 27 + 15 + 0.7 × 40 = 70 / 100 → C, Pass.
+    assert '>C+<' not in summary and '>A<' not in summary and 'In progress' in summary and '>Pass<' not in summary
+    # Grading the Final Exam completes MATH: 27 + 15 + 0.7 × 40 = 70 / 100 → C+, Pass.
     ok(w.grade(fin, {w.s1: '70'}))
     summary = alice.get('/academic/my-grade-history').text.split('id="subject-summary"')[1].split('</table>')[0]
-    assert '>70</span> <span class="score-max">/ 100' in summary and '>C<' in summary and '>Pass<' in summary
+    assert '>70</span> <span class="score-max">/ 100' in summary and '>C+<' in summary and '>Pass<' in summary
     table = page.split('id="grade-table"')[1].split('</table>')[0]
     for text in ('Homework', 'Midterm', 'Final', 'Not graded', 'Lab', '18', '20', '45', '50'):
         assert text in table, text
@@ -370,10 +370,10 @@ def test_us20_reports_pdf_xlsx_scope_and_values():
     assert wb.sheetnames == ['Summary', 'Grades', 'Attendance']
     rows = [[c.value for c in row] for row in wb['Summary'].iter_rows()]
     alice = next(rw for rw in rows if rw[0] == 'Alice Brown')
-    assert alice[2] == 'MATH101' and alice[9] == 72.5 and alice[10] == 'Final' and alice[11] == 'C' and alice[12] == 'Pass'
+    assert alice[2] == 'MATH101' and alice[9] == 72.5 and alice[10] == 'Final' and alice[11] == 'C+' and alice[12] == 'Pass'
     assert alice[16] is None and alice[17] == 'Schedule not set'      # unscheduled: no absence figure
     bob = next(rw for rw in rows if rw[0] == 'Bob Green')
-    assert bob[9] == 88.0 and bob[11] == 'B' and bob[14] == 1 and bob[16] is None
+    assert bob[9] == 88.0 and bob[11] == 'B+' and bob[14] == 1 and bob[16] is None
     grades = [[c.value for c in row] for row in wb['Grades'].iter_rows(min_row=2)]
     assert ['Alice Brown', 'MATH101', 'Mathematics', 'Midterm', 'Pre-Final'] == grades[0][:5] and grades[0][6:9] == [72.5, 100.0, 72.5]
     assert grades[0][9:11] == [60.0, 43.5]                    # weight and weighted points (72.5% × 60)

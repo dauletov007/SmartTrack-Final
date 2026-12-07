@@ -190,6 +190,9 @@ def credits_earned(c, student_id):
 def record_outcomes(c, semester_id, actor_id, ts):
     """Record the outcome of every student on every roster of the semester. Safe to repeat (one live row per student and course)."""
     counts = {'outcomes': 0, 'retakes': 0}
+    # GPA credits of a closed semester are fixed from now on (a later change of the subject's credits does not rewrite them).
+    c.execute('''UPDATE course_offerings o SET credits_frozen=sub.credits FROM subjects sub
+        WHERE sub.id=o.subject_id AND o.semester_id=%s AND sub.credits IS NOT NULL''', (semester_id,))
     students = c.execute('''SELECT DISTINCT u.id FROM users u JOIN course_offerings o ON o.semester_id=%s
         WHERE u.role='student' AND ''' + perf.enrolled_sql('u.id') + ' ORDER BY u.id', (semester_id,)).fetchall()
     for st in students:

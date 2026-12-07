@@ -160,8 +160,10 @@ def install_insights(app, db, view, require, guard, now, audit, go):
         u = require(req, 'student')
         with db() as c:
             semesters, sem, subjects, subject, rec = student_filters(c, u['id'], semester, subject)
+            import gpa as gpa_rules
+            gpa = gpa_rules.student_gpa(c, u['id'], sem['id'] if sem else None)       # always the signed-in student's own
         return view(req, 'academic_mygrades', heading='Grades', semesters=semesters, sem=sem, subjects=subjects,
-                    subject=subject, rec=rec, policy=policy_text())
+                    subject=subject, rec=rec, policy=policy_text(), gpa=gpa)
 
     # ------------------------------------------------------------------ US19: parent child selector
     @app.get('/academic/parent')
@@ -304,7 +306,7 @@ def install_insights(app, db, view, require, guard, now, audit, go):
 def policy_text():
     return ('Course grade = Pre-Final (60%) + Final Exam (40%); each assessment contributes score ÷ max × weight. '
             'Until every assessment is graded, the percentage of graded work is shown as provisional (ungraded work is never '
-            'counted as zero). Pass at 50% or more. Letters: A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50, F < 50. '
+            'counted as zero). Pass at 50% or more. Letters and grade points: A 95+ (4.00), A- 90 (3.67), B+ 85 (3.33), B 80 (3.00), B- 75 (2.67), C+ 70 (2.33), C 65 (2.00), C- 60 (1.67), D+ 55 (1.33), D 50 (1.00), FX 25–49 and F below 25 (0.00). '
             'Low-performance warning below 60%.')
 
 

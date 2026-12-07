@@ -433,7 +433,7 @@ def test_upgrade_from_previous_schema_keeps_courses_grades_attendance_and_60_40(
         assert perf.on_roster(c, off, student)
     course = after['courses'][0]
     # 60/40: 80/100 × 60 + 30/50 × 40 = 48 + 24 = 72, unchanged by the upgrade.
-    assert course['final_grade'] == Decimal('72') and course['letter'] == 'C' and course['passed']
+    assert course['final_grade'] == Decimal('72') and course['letter'] == 'C+' and course['passed']
     assert course['att'] == {'present': 0, 'absent': 1, 'excused': 0}
     # The student, teacher and parent still reach the course after the upgrade.
     assert Session('ada@test.io').get('/academic/offering/%d' % off).status_code == 200

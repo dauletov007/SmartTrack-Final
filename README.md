@@ -418,6 +418,27 @@ To turn the assistant off again in this terminal:
 Remove-Item Env:OPENAI_API_KEY
 ```
 
+## Stage 4: letter grades and GPA
+
+Course grade = Pre-Final 60 % + Final Exam 40 % (unchanged). The final percentage maps to a letter and grade points:
+
+| Percentage | Letter | Points | | Percentage | Letter | Points |
+|---|---|---|---|---|---|---|
+| 95–100 | A | 4.00 | | 65–69 | C | 2.00 |
+| 90–94 | A- | 3.67 | | 60–64 | C- | 1.67 |
+| 85–89 | B+ | 3.33 | | 55–59 | D+ | 1.33 |
+| 80–84 | B | 3.00 | | 50–54 | D | 1.00 |
+| 75–79 | B- | 2.67 | | 25–49 | FX | 0.00 |
+| 70–74 | C+ | 2.33 | | 0–24 | F | 0.00 |
+
+- Pass is 50 % or more. FX and F are different failing letters, both worth 0.00 points. A percentage between two bands takes the lower band (94.9 is A-). FX counts as F when the Pre-Final part is below 16 of its 60 points.
+- **GPA = sum(grade points × course credits) ÷ sum(course credits)**, rounded to two decimals only for display.
+- **Semester GPA** covers the selected semester; **Cumulative GPA** covers every semester. Only finalized courses count: a final grade exists, or the outcome is Retake required. Unfinished courses are excluded; with no eligible course the value is "—".
+- A failed course stays in the GPA with 0.00 points. **Retake required** (more than 30 % absence) counts as F; the numeric grade stays visible. When a subject is taken again, only the most recent finalized attempt counts; earlier attempts are shown as replaced.
+- Credits come from the subject (admin-editable, Stage 1). Closed semesters keep the credits they had when they were closed (`credits_frozen`, migration `009_gpa_credits.sql`, additive). Subjects without credits are never guessed: the affected GPA shows **Incomplete** and names the subjects.
+- Students see their own GPA on the Dashboard and on Grades (per-course percentage, letter, points, credits and whether it counts). Parents, teachers and admins do not get a GPA view.
+- Code: `gpa.py`; tests: `tests/test_gpa.py`.
+
 ## Stage 2: timetable, scheduled classes and attendance entry
 
 - **Timetable (admin):** Schedule → a course. Weekly slots (weekday, time, room, type, week range, all/odd/even weeks) generate dated classes for every teaching week. Saving the same slot twice never duplicates classes; editing a slot updates its classes in place.

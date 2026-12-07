@@ -58,6 +58,7 @@
   <a class="stat" href="/academic"><span class="stat-label">{{ ui.icon('book') }}Enrolled courses</span><span class="stat-value">{{rec.subjects}}</span><span class="stat-note">{{rec.graded_subjects}} with grades</span></a>
   <a class="stat" href="/academic/my-group"><span class="stat-label">{{ ui.icon('group') }}Academic group</span><span class="stat-value text">{{ group.group_code if group else 'Not assigned' }}</span></a>
 </section>
+{{ pf.gpa_cards(gpa, perf_semester, lang) }}
 {% if coach_enabled or coach_state %}
 <section class="card mb-18" id="student-coach">
   <div class="card-head"><h2 class="card-title">{{ 'ИИ-помощник' if lang=='ru' else 'AI study assistant' }}</h2></div>

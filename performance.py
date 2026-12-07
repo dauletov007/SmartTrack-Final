@@ -18,10 +18,10 @@ University grading policy (fixed for every course):
   * Assessments without a category/weight (created before weighted grading) are listed but do not count
     until the assigned teacher configures them. A course with such items shows "structure incomplete".
   * Pass / Fail = Pass at 50 % or more, Fail below 50 %. Shown only for a final grade.
-  * Letters (final grades only) = A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50 (all pass), F < 50 (fail),
-    so a student is never both "Pass" and "F".
+  * Letters (final grades only) follow the table in gpa.py (A, A-, B+ … D pass; FX and F fail), so a student is never
+    both "Pass" and "FX"/"F".
   * Overall average = mean of the course percentages. Its letter/Pass are shown only when every course is final.
-  * GPA = not shown (no GPA policy exists).
+  * GPA = credit-weighted average of grade points, see gpa.py (Semester GPA and Cumulative GPA, student views only).
 Attendance policy:
   * Attendance %         = Present / (Present + Absent) × 100. Excused is excluded from the denominator.
                             Present + Absent = 0 → N/A (never 100 %).
@@ -36,9 +36,9 @@ All arithmetic uses Decimal so boundaries such as 49.99 / 50.00, 59.99 / 60.00 a
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+import gpa as gpa_rules
+
 PASS_THRESHOLD = Decimal('50')
-LETTER_SCALE = ((Decimal('90'), 'A'), (Decimal('80'), 'B'), (Decimal('70'), 'C'), (Decimal('60'), 'D'),
-                (Decimal('50'), 'E'), (Decimal('0'), 'F'))
 LOW_GRADE_THRESHOLD = Decimal('60')
 LOW_ATTENDANCE_THRESHOLD = Decimal('80')
 PREFINAL_WEIGHT = Decimal('60')
@@ -126,20 +126,15 @@ def course_result(assessments):
     else:
         state = 'no_assessments'
     percent = final if final is not None else provisional
+    prefinal = sum((contribution(a['score'], a['max_score'], a['weight']) for a in graded if a.get('category') == 'prefinal'), ZERO)
     return {'structure': structure, 'final_grade': final, 'provisional': provisional if final is None else None,
             'percent': percent, 'earned': earned if graded else None, 'graded_weight': graded_weight,
             'counted': len(counted), 'graded_counted': len(graded), 'state': state,
-            'letter': letter_grade(final), 'passed': passed(final), 'low_grade': is_low_grade(percent)}
+            'letter': letter_grade(final, prefinal), 'passed': passed(final), 'low_grade': is_low_grade(percent)}
 
 
-def letter_grade(pct):
-    p = dec(pct)
-    if p is None:
-        return None
-    for floor, letter in LETTER_SCALE:
-        if p >= floor:
-            return letter
-    return 'F'
+def letter_grade(pct, prefinal_points=None):
+    return gpa_rules.letter_for(dec(pct), prefinal_points)
 
 
 def passed(pct):
@@ -192,7 +187,7 @@ def epoch_to_date(ts):
 
 # ---------------------------------------------------------------- read queries
 OFFERING_COLUMNS = '''o.id, o.status, o.group_id, o.group_code_snapshot, o.semester_id, o.teacher_id, o.subject_id,
-    sub.code, sub.name, sub.archived_at, s.label, s.status semester_status, s.start_date, s.end_date, s.is_current,
+    sub.code, sub.name, sub.archived_at, sub.credits subject_credits, o.credits_frozen, s.label, s.status semester_status, s.start_date, s.end_date, s.is_current,
     t.full_name teacher_name'''
 OFFERING_FROM = '''FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id
     JOIN semesters s ON s.id=o.semester_id LEFT JOIN users t ON t.id=o.teacher_id'''
