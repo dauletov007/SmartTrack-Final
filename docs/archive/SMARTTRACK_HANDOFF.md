@@ -1,18 +1,19 @@
-# SmartTrack — Technical handoff (US1–US21)
+# SmartTrack — Technical handoff (US1–US21, historical)
+
+> **Historical document.** This handoff describes the project as of 2026-11-20 and is kept for reference only.
+> Current behavior, setup, tests and deployment are in the [README](../../README.md) and the [user story guides](../../README.md#user-story-guides).
+> Where this file disagrees with them, the README and the guides are correct.
 
 > **Update 2026-11-20 — final refinement done.** The "next development phase" in §9 has been implemented:
 > assessment approval retired, weighted grading (Pre-Final 60 % / Final Exam 40 %, Pass ≥ 50 %, letters A…D, FX, F with GPA (Stage 4)),
 > permanent assessment and user deletion, teacher sidebar reduced, `MIGRATION_V4`. Where this file disagrees with
-> [`docs/archive/SMARTTRACK_FINAL_REFINEMENT.md`](docs/archive/SMARTTRACK_FINAL_REFINEMENT.md) (e.g. §4 grading formulas, §5 sidebar, §6 test counts — now 132), that file wins.
+> [`docs/archive/SMARTTRACK_FINAL_REFINEMENT.md`](SMARTTRACK_FINAL_REFINEMENT.md) (e.g. §4 grading formulas, §5 sidebar, §6 test counts — now 132), that file wins.
 
 This file lets a new Claude Code session continue SmartTrack without the earlier conversation.
 The source code and migration files are the source of truth; everything below was taken from them on 2026-11-20.
 
 - **Project state:** git commit `d269ea4` ("Parent sidebar: remove redundant Attendance item"). The archive is `SmartTrack_US13-21.zip`.
-- **Repository:** the owner has pushed the project to GitHub at `https://github.com/dauletov007/smarttrack` (private).
-  Their pushed copy may still contain obsolete files from older versions (for example `templates/academic_setup.html`,
-  `templates/academic_layout.html`, `templates/academic_nav.html` and several old README files). `unzip` never deletes files, so
-  compare against this ZIP and remove leftovers with `git rm` if they are present.
+- **Repository:** the project's GitHub repository (the repository link is omitted from this archived copy).
 
 ---
 
@@ -109,7 +110,7 @@ iteration and deadline; QA sheets `User StoryN` / `USNQATest` exist for US1–US
 | `tests/` | pytest suite (see §6) |
 | `start-env.sh` | zsh: `source start-env.sh` exports `.env` |
 | `requirements.txt` | fastapi, uvicorn, jinja2, python-multipart, itsdangerous, psycopg[binary], pytest, httpx, reportlab, openpyxl |
-| Docs | `README.md`, `docs/user-stories/` (seven guides), [`docs/archive/CHANGES_US10-12.md`](docs/archive/CHANGES_US10-12.md), [`docs/archive/REDESIGN_UI.md`](docs/archive/REDESIGN_UI.md), [`docs/archive/US13-21_IMPLEMENTATION.md`](docs/archive/US13-21_IMPLEMENTATION.md), [`docs/archive/US13-21_QA_REPORT.md`](docs/archive/US13-21_QA_REPORT.md), this file |
+| Docs | [`README.md`](../../README.md), `docs/user-stories/` (seven guides), [`docs/archive/CHANGES_US10-12.md`](CHANGES_US10-12.md), [`docs/archive/REDESIGN_UI.md`](REDESIGN_UI.md), [`docs/archive/US13-21_IMPLEMENTATION.md`](US13-21_IMPLEMENTATION.md), [`docs/archive/US13-21_QA_REPORT.md`](US13-21_QA_REPORT.md), this file |
 | `get-pip.py` | Leftover from the original upload; unused |
 
 ### Authentication and permissions
@@ -431,7 +432,7 @@ Create the test DB once with `psql postgres -c "CREATE DATABASE smarttrack_test 
 
 ## 7. Development environment (owner's macOS)
 
-- **Project folder:** `~/Documents/SmartTrack_Upgrade 2` (the name contains a space, so quote it).
+- **Project folder:** the folder that contains `app.py` (quote the path if it contains spaces).
 - **Python:** `/usr/bin/python3` (3.9.6). Do **not** use the old `.venv` folder in the project: it is broken (Python 3.12 links).
   Install packages for that interpreter:
   ```bash
@@ -452,7 +453,7 @@ Create the test DB once with `psql postgres -c "CREATE DATABASE smarttrack_test 
 
 - **Start:**
   ```bash
-  cd ~/Documents/"SmartTrack_Upgrade 2"
+  cd path/to/SmartTrack
   ```
   ```bash
   source start-env.sh
@@ -526,7 +527,7 @@ when they do, update the tests to the new rule rather than deleting coverage.
 
 ## 10. Handoff instructions for the next Claude Code session
 
-1. **Inspect first:** read this file, `README.md`, [`docs/archive/US13-21_IMPLEMENTATION.md`](docs/archive/US13-21_IMPLEMENTATION.md), `app.py`, `academic.py` (MIGRATION lists and
+1. **Inspect first:** read this file, `README.md`, [`docs/archive/US13-21_IMPLEMENTATION.md`](US13-21_IMPLEMENTATION.md), `app.py`, `academic.py` (MIGRATION lists and
    `install()`), `performance.py`, `insights.py`, `templates/app.html` (sidebar) and `tests/helpers.py`.
    Run `git log --oneline` if the project is a git repo.
 2. **Environment** (Linux container or Mac):
