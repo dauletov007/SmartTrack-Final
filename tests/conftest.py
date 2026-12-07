@@ -14,7 +14,8 @@ sys.path.insert(0, str(ROOT))
 ORIGINAL_DATABASE_URL = os.environ.get('DATABASE_URL', '')
 os.environ['DATABASE_URL'] = ''
 os.environ['DEVELOPMENT_EMAIL'] = '1'
-for key in ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'ADMIN_EMAIL'):
+for key in ('SMTP_HOST', 'SMTP_USER', 'SMTP_PASSWORD', 'ADMIN_EMAIL', 'EMAIL_PROVIDER', 'BREVO_API_KEY', 'RESEND_API_KEY',
+            'EMAIL_FROM', 'EMAIL_FROM_NAME', 'DEMO_MODE', 'DEMO_LOGIN_EMAILS'):
     os.environ.pop(key, None)
 
 

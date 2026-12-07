@@ -3,7 +3,7 @@
 Every page and report (gradebook, student grades, dashboard, parent views, warnings, PDF/XLSX reports,
 class comparison, course summaries) uses these functions, so the same input always gives the same number.
 
-University grading policy (fixed for every course):
+SmartTrack grading policy (fixed for every course):
   * Pre-Final  = 60 % of the course grade, spread by the teacher over one or more Pre-Final assessments
                  (each has its own weight; together they may not exceed 60 %).
   * Final Exam = exactly one assessment per course with a fixed weight of 40 %.
@@ -18,24 +18,27 @@ University grading policy (fixed for every course):
   * Assessments without a category/weight (created before weighted grading) are listed but do not count
     until the assigned teacher configures them. A course with such items shows "structure incomplete".
   * Pass / Fail = Pass at 50 % or more, Fail below 50 %. Shown only for a final grade.
-  * Letters (final grades only) = A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50 (all pass), F < 50 (fail),
-    so a student is never both "Pass" and "F".
+  * Letters (final grades only) follow the table in gpa.py (A, A-, B+ … D pass; FX and F fail), so a student is never
+    both "Pass" and "FX"/"F".
   * Overall average = mean of the course percentages. Its letter/Pass are shown only when every course is final.
-  * GPA = not shown (no GPA policy exists).
+  * GPA = credit-weighted average of grade points, see gpa.py (Semester GPA and Cumulative GPA, student views only).
 Attendance policy:
   * Attendance %         = Present / (Present + Absent) × 100. Excused is excluded from the denominator.
                             Present + Absent = 0 → N/A (never 100 %).
+Absence (the primary figure shown to students, teachers and parents) and Retake: see absence.py. Absence = unexcused missed
+  scheduled minutes / total scheduled minutes of a confirmed schedule; more than 30 % means Retake required. The Present /
+  (Present + Absent) figure above stays as lesson counts only and no longer drives an alert.
 Alerts (derived on every request from current data, so they can never be stale):
   * Low performance      = course percentage strictly below 60 % (independent of Pass/Fail: 55 % passes but warns).
-  * Low attendance       = subject attendance strictly below 80 %.
+  * Retake required      = absence strictly above 30 % of a confirmed schedule (replaces the old 80 % attendance warning).
 All arithmetic uses Decimal so boundaries such as 49.99 / 50.00, 59.99 / 60.00 and 79.99 / 80.00 are exact.
 """
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
+import gpa as gpa_rules
+
 PASS_THRESHOLD = Decimal('50')
-LETTER_SCALE = ((Decimal('90'), 'A'), (Decimal('80'), 'B'), (Decimal('70'), 'C'), (Decimal('60'), 'D'),
-                (Decimal('50'), 'E'), (Decimal('0'), 'F'))
 LOW_GRADE_THRESHOLD = Decimal('60')
 LOW_ATTENDANCE_THRESHOLD = Decimal('80')
 PREFINAL_WEIGHT = Decimal('60')
@@ -123,20 +126,15 @@ def course_result(assessments):
     else:
         state = 'no_assessments'
     percent = final if final is not None else provisional
+    prefinal = sum((contribution(a['score'], a['max_score'], a['weight']) for a in graded if a.get('category') == 'prefinal'), ZERO)
     return {'structure': structure, 'final_grade': final, 'provisional': provisional if final is None else None,
             'percent': percent, 'earned': earned if graded else None, 'graded_weight': graded_weight,
             'counted': len(counted), 'graded_counted': len(graded), 'state': state,
-            'letter': letter_grade(final), 'passed': passed(final), 'low_grade': is_low_grade(percent)}
+            'letter': letter_grade(final, prefinal), 'passed': passed(final), 'low_grade': is_low_grade(percent)}
 
 
-def letter_grade(pct):
-    p = dec(pct)
-    if p is None:
-        return None
-    for floor, letter in LETTER_SCALE:
-        if p >= floor:
-            return letter
-    return 'F'
+def letter_grade(pct, prefinal_points=None):
+    return gpa_rules.letter_for(dec(pct), prefinal_points)
 
 
 def passed(pct):
@@ -189,16 +187,58 @@ def epoch_to_date(ts):
 
 # ---------------------------------------------------------------- read queries
 OFFERING_COLUMNS = '''o.id, o.status, o.group_id, o.group_code_snapshot, o.semester_id, o.teacher_id, o.subject_id,
-    sub.code, sub.name, sub.archived_at, s.label, s.status semester_status, s.start_date, s.end_date, s.is_current,
+    sub.code, sub.name, sub.archived_at, sub.credits subject_credits, o.credits_frozen, s.label, s.status semester_status, s.start_date, s.end_date, s.is_current,
     t.full_name teacher_name'''
 OFFERING_FROM = '''FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id
     JOIN semesters s ON s.id=o.semester_id LEFT JOIN users t ON t.id=o.teacher_id'''
 
-# A student "takes" a course offering when they are currently in its group (active course) or have any
-# grade or attendance record in it (history survives transfers, archived courses and deleted groups).
+def enrolled_sql(student, o='o'):
+    """SQL condition: the student (an SQL expression such as 'u.id' or '%(sid)s') is currently on the roster of
+    offering alias `o`.
+
+    Roster rule (the single definition used by gradebook, attendance, student, parent, admin views and reports):
+      * an active individual enrollment (course_enrollments) in this offering, or
+      * current membership of the offering's academic group (the default bulk roster), unless the student has an
+        active individual enrollment in another offering of the same subject in the same semester (they were placed
+        in another group's section for that one subject).
+    """
+    return ("(EXISTS (SELECT 1 FROM course_enrollments e WHERE e.offering_id={o}.id AND e.student_id={s} "
+            "AND e.status='active') "
+            "OR (EXISTS (SELECT 1 FROM group_memberships m WHERE m.student_id={s} AND m.group_id={o}.group_id "
+            "AND m.until_at IS NULL) "
+            "AND NOT EXISTS (SELECT 1 FROM course_enrollments e WHERE e.student_id={s} AND e.status='active' "
+            "AND e.subject_id={o}.subject_id AND e.semester_id={o}.semester_id AND e.offering_id<>{o}.id)))"
+            ).format(o=o, s=student)
+
+
+def roster_count_sql(o='o'):
+    """SQL expression: number of active (not blocked) students currently on the roster of offering alias `o`."""
+    return "(SELECT COUNT(*) FROM users ru WHERE ru.role='student' AND NOT ru.blocked AND %s)" % enrolled_sql('ru.id', o)
+
+
+def offering_roster(c, offering_id):
+    """Current roster of one offering: active students, how they are enrolled (enrollment_id is set for an individual
+    enrollment) and their own academic group, which can differ from the section's group."""
+    return c.execute('''SELECT u.id, u.email, u.full_name,
+            (SELECT e.id FROM course_enrollments e WHERE e.offering_id=o.id AND e.student_id=u.id
+               AND e.status='active') enrollment_id,
+            (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
+               WHERE m.student_id=u.id AND m.until_at IS NULL) home_group
+        FROM course_offerings o JOIN users u ON u.role='student' AND NOT u.blocked
+        WHERE o.id=%(oid)s AND ''' + enrolled_sql('u.id') + ' ORDER BY u.full_name, u.id',
+                     {'oid': offering_id}).fetchall()
+
+
+def on_roster(c, offering_id, student_id):
+    return c.execute("SELECT 1 FROM course_offerings o JOIN users u ON u.id=%(sid)s AND u.role='student' "
+                     "AND NOT u.blocked WHERE o.id=%(oid)s AND " + enrolled_sql('%(sid)s'),
+                     {'oid': offering_id, 'sid': student_id}).fetchone() is not None
+
+
+# A student "takes" a course offering when they are currently on its roster (active course; see enrolled_sql) or have
+# any grade or attendance record in it (history survives transfers, enrollment changes, archived courses, deleted groups).
 STUDENT_OFFERING_RULE = '''(
-    (o.status='active' AND sub.archived_at IS NULL AND EXISTS (SELECT 1 FROM group_memberships m
-        WHERE m.student_id=%(sid)s AND m.group_id=o.group_id AND m.until_at IS NULL))
+    (o.status='active' AND sub.archived_at IS NULL AND ''' + enrolled_sql('%(sid)s') + ''')
     OR EXISTS (SELECT 1 FROM grades g JOIN assessments a ON a.id=g.assessment_id
         WHERE a.offering_id=o.id AND g.student_id=%(sid)s)
     OR EXISTS (SELECT 1 FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
@@ -254,12 +294,16 @@ def course_record(offering, assessments, lessons):
     counts = count_statuses(l['status'] for l in lessons)
     att = attendance_pct(counts['present'], counts['absent'])
     # 'average' is the course percentage used everywhere (final grade when it exists, else provisional).
+    import absence
+    # Absence and outcome are filled in by build_record (they need the schedule); the default is "no schedule".
     return dict(result, offering=offering, assessments=items, graded=sum(1 for i in items if i['graded']),
                 total=len(items), average=result['percent'], lessons=lessons, att=counts, attendance=att,
-                low_attendance=is_low_attendance(att))
+                low_attendance=False, retake_of=None,
+                absence=absence.finish({'state': 'not_set', 'total': 0, 'missed': 0, 'planned': None, 'ratio': None, 'retake': False}),
+                outcome={'key': 'in_progress', 'recorded': False, 'credits': None, 'credits_earned': False})
 
 
-def build_record(c, sid, offerings):
+def build_record(c, sid, offerings, live=False):
     """Full academic record of one student for the given offerings (one query each for grades and attendance)."""
     ids = [o['id'] for o in offerings]
     grades, lessons = {}, {}
@@ -278,6 +322,20 @@ def build_record(c, sid, offerings):
                 ORDER BY ss.lesson_date, ss.lesson_no''', (ids, sid)).fetchall():
             lessons.setdefault(r['offering_id'], []).append(r)
     courses = [course_record(o, grades.get(o['id'], []), lessons.get(o['id'], [])) for o in offerings]
+    import absence
+    ab = absence.for_student(c, sid, ids, live) if ids else {}
+    recorded, links = absence.outcome_info(c, sid, ids) if ids and not live else ({}, {})
+    for cr in courses:
+        oid = cr['offering']['id']
+        a = ab.get(oid) or absence.finish({'state': 'not_set', 'total': 0, 'missed': 0, 'planned': None, 'ratio': None, 'retake': False})
+        cr['absence'] = a
+        # The single attendance warning is Retake required (more than 30 % absence). It replaces the old 80 % rule.
+        cr['low_attendance'] = a['retake']
+        r = recorded.get(oid)
+        cr['outcome'] = ({'key': r['outcome'], 'recorded': True, 'credits': r['credits'], 'credits_earned': r['credits_earned']}
+                         if r else {'key': 'retake' if a['retake'] else 'in_progress', 'recorded': False,
+                                    'credits': None, 'credits_earned': False})
+        cr['retake_of'] = links.get(oid)
     return summarize(courses)
 
 
@@ -302,20 +360,22 @@ def summarize(courses):
     return {'courses': courses, 'average': overall, 'final': all_final,
             'letter': letter_grade(overall) if all_final else None, 'passed': passed(overall) if all_final else None,
             'attendance': att, 'att': {'present': present, 'absent': absent, 'excused': excused},
+            'absence': __import__('absence').pool([cr['absence'] for cr in courses]),
             'subjects': len(courses), 'graded_subjects': len(ranked),
             # Best and weakest never overlap: up to two each, from the top and bottom halves.
             'best': ranked[:max(1, min(2, len(ranked) // 2))] if ranked else [],
             'weakest': list(reversed(ranked[-min(2, len(ranked) // 2):])) if len(ranked) >= 2 else [],
             'grade_alerts': [cr for cr in courses if cr['low_grade']],
             'attendance_alerts': [cr for cr in courses if cr['low_attendance']],
+            'retakes': [cr for cr in courses if cr['low_attendance']],
             'trend': trend}
 
 
-def student_record(c, sid, semester_id=None, subject_id=0, teacher_id=None, group_id=None):
+def student_record(c, sid, semester_id=None, subject_id=0, teacher_id=None, group_id=None, live=False):
     offerings = student_offerings(c, sid, semester_id, teacher_id, group_id)
     if subject_id:
         offerings = [o for o in offerings if o['subject_id'] == subject_id]
-    return build_record(c, sid, offerings)
+    return build_record(c, sid, offerings, live)
 
 
 # ---------------------------------------------------------------- groups (reports, comparison)
@@ -332,9 +392,12 @@ def group_offerings(c, group_id, semester_id=None, teacher_id=None):
 
 
 def group_students(c, group_id, offering_ids):
-    """Current members of the group plus anyone with grades/attendance in these offerings (e.g. transferred later)."""
+    """Current members of the group, students individually enrolled in these offerings, and anyone with
+    grades/attendance in them (e.g. transferred later)."""
     return c.execute('''SELECT DISTINCT u.id, u.full_name, u.email FROM users u WHERE u.role='student' AND (
             EXISTS (SELECT 1 FROM group_memberships m WHERE m.student_id=u.id AND m.group_id=%(gid)s AND m.until_at IS NULL)
+            OR EXISTS (SELECT 1 FROM course_enrollments e WHERE e.student_id=u.id AND e.status='active'
+                       AND e.offering_id=ANY(%(ids)s))
             OR EXISTS (SELECT 1 FROM grades g JOIN assessments a ON a.id=g.assessment_id
                        WHERE g.student_id=u.id AND a.offering_id=ANY(%(ids)s))
             OR EXISTS (SELECT 1 FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
@@ -345,8 +408,16 @@ def group_students(c, group_id, offering_ids):
 def group_summary(c, group_id, offerings):
     """Group average = mean of course averages; course average = mean of the students' course percentages in that course
     (final grade or provisional weighted percentage; students without graded work are skipped). Attendance = pooled Present / (Present + Absent) over all students."""
-    students = group_students(c, group_id, [o['id'] for o in offerings])
-    records = [(s, build_record(c, s['id'], offerings)) for s in students]
+    ids = [o['id'] for o in offerings]
+    students = group_students(c, group_id, ids)
+    records = []
+    for s in students:
+        # Only the sections this student takes (a student moved to another group's section for one subject is not
+        # counted with an empty course here).
+        taken = {r['id'] for r in c.execute('SELECT o.id FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id '
+                                            'WHERE o.id=ANY(%(ids)s) AND ' + STUDENT_OFFERING_RULE,
+                                            {'ids': ids or [0], 'sid': s['id']}).fetchall()}
+        records.append((s, build_record(c, s['id'], [o for o in offerings if o['id'] in taken])))
     course_avgs = []
     for o in offerings:
         avgs = [cr['average'] for _, rec in records for cr in rec['courses'] if cr['offering']['id'] == o['id']]
@@ -355,6 +426,8 @@ def group_summary(c, group_id, offerings):
     absent = sum(rec['att']['absent'] for _, rec in records)
     avg = mean(a for _, a in course_avgs)
     return {'students': students, 'records': records, 'course_averages': course_avgs, 'average': avg,
+            'absence': __import__('absence').pool([cr['absence'] for _, rec in records for cr in rec['courses']]),
+            'retakes': sum(len(rec['retakes']) for _, rec in records),
             'attendance': attendance_pct(present, absent),
             'att': {'present': present, 'absent': absent,
                     'excused': sum(rec['att']['excused'] for _, rec in records)}}

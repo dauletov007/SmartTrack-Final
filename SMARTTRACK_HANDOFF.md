@@ -1,9 +1,9 @@
 # SmartTrack — Technical handoff (US1–US21)
 
 > **Update 2026-11-20 — final refinement done.** The "next development phase" in §9 has been implemented:
-> assessment approval retired, weighted grading (Pre-Final 60 % / Final Exam 40 %, Pass ≥ 50 %, letters A–E/F),
+> assessment approval retired, weighted grading (Pre-Final 60 % / Final Exam 40 %, Pass ≥ 50 %, letters A…D, FX, F with GPA (Stage 4)),
 > permanent assessment and user deletion, teacher sidebar reduced, `MIGRATION_V4`. Where this file disagrees with
-> `SMARTTRACK_FINAL_REFINEMENT.md` (e.g. §4 grading formulas, §5 sidebar, §6 test counts — now 132), that file wins.
+> [`docs/archive/SMARTTRACK_FINAL_REFINEMENT.md`](docs/archive/SMARTTRACK_FINAL_REFINEMENT.md) (e.g. §4 grading formulas, §5 sidebar, §6 test counts — now 132), that file wins.
 
 This file lets a new Claude Code session continue SmartTrack without the earlier conversation.
 The source code and migration files are the source of truth; everything below was taken from them on 2026-11-20.
@@ -109,7 +109,7 @@ iteration and deadline; QA sheets `User StoryN` / `USNQATest` exist for US1–US
 | `tests/` | pytest suite (see §6) |
 | `start-env.sh` | zsh: `source start-env.sh` exports `.env` |
 | `requirements.txt` | fastapi, uvicorn, jinja2, python-multipart, itsdangerous, psycopg[binary], pytest, httpx, reportlab, openpyxl |
-| Docs | `README.md`, `CHANGES_US10-12.md`, `REDESIGN_UI.md`, `US13-21_IMPLEMENTATION.md`, `US13-21_QA_REPORT.md`, this file |
+| Docs | `README.md`, `docs/user-stories/` (seven guides), [`docs/archive/CHANGES_US10-12.md`](docs/archive/CHANGES_US10-12.md), [`docs/archive/REDESIGN_UI.md`](docs/archive/REDESIGN_UI.md), [`docs/archive/US13-21_IMPLEMENTATION.md`](docs/archive/US13-21_IMPLEMENTATION.md), [`docs/archive/US13-21_QA_REPORT.md`](docs/archive/US13-21_QA_REPORT.md), this file |
 | `get-pip.py` | Leftover from the original upload; unused |
 
 ### Authentication and permissions
@@ -266,7 +266,7 @@ checks that the `.sql` files contain the V2 statements; regenerate the `.sql` fi
 - **Assessment %** = score ÷ max × 100. Only approved assessments with max > 0 count.
 - **Subject average** = **mean of the percentages of graded assessments**. Ungraded assessments are **ignored** (never zero). With no graded work the average is `None`, shown as **N/A**.
 - **Overall average** = mean of the existing subject averages.
-- **Letters:** `LETTER_SCALE` A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, F < 60.
+- **Letters and GPA:** `gpa.GRADE_TABLE` (see README, Stage 4); `gpa.py` owns letters, grade points and GPA.
 - **Pass:** `PASS_THRESHOLD` average ≥ 60.
 - **GPA:** none; not shown. No GPA policy exists.
 - **Low-performance alert:** a subject average **< 60** (`LOW_GRADE_THRESHOLD`), strictly below.
@@ -526,7 +526,7 @@ when they do, update the tests to the new rule rather than deleting coverage.
 
 ## 10. Handoff instructions for the next Claude Code session
 
-1. **Inspect first:** read this file, `README.md`, `US13-21_IMPLEMENTATION.md`, `app.py`, `academic.py` (MIGRATION lists and
+1. **Inspect first:** read this file, `README.md`, [`docs/archive/US13-21_IMPLEMENTATION.md`](docs/archive/US13-21_IMPLEMENTATION.md), `app.py`, `academic.py` (MIGRATION lists and
    `install()`), `performance.py`, `insights.py`, `templates/app.html` (sidebar) and `tests/helpers.py`.
    Run `git log --oneline` if the project is a git repo.
 2. **Environment** (Linux container or Mac):
@@ -560,3 +560,4 @@ when they do, update the tests to the new rule rather than deleting coverage.
    - Tell the owner how to unpack and run it on macOS: `/usr/bin/python3`, `source start-env.sh`, `init-db` after a backup if the schema changed.
 7. **Owner communication:** the owner writes mostly in Russian (sometimes English prompts); reply in the language they use.
    Give terminal commands one per code block.
+- **Branding:** the site, repository, docs and demo data use only the SmartTrack name; `tests/test_branding.py` fails if any institution-specific name or domain appears in tracked files, commit messages or public pages. Use fictional data in examples.

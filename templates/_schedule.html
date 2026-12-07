@@ -1,0 +1,36 @@
+{# Shared schedule blocks for teachers and students. Data comes from schedule.schedule_for(). #}
+{% import '_ui.html' as ui %}{% import '_perf.html' as pf %}
+{% macro classes(items, role) -%}
+<ul class="list sched">{% for x in items %}
+  <li class="{{'is-cancelled' if x.status=='cancelled'}}">
+    <span class="sched-time">{{x.start_time.strftime('%H:%M')}}<span class="sub">{{x.end_time.strftime('%H:%M')}}</span></span>
+    <div class="grow"><div class="title">{{x.subject_name}} <span class="code">{{x.code}}</span></div>
+      <div class="desc">Room {{x.room}} · {{x.class_type|capitalize}} · {% if role=='teacher' %}Group {{x.group_code_snapshot}}{% else %}{{x.teacher_name or 'Teacher not assigned'}}{% endif %}{% if x.status=='cancelled' and x.cancel_reason %} · {{x.cancel_reason}}{% endif %}</div></div>
+    <span class="meta">
+      {% if x.status=='cancelled' %}{{ ui.status('rejected','Cancelled') }}
+      {% else %}{% if x.original_date %}{{ ui.status('pending','Moved') }} {% endif %}
+        {% if role=='teacher' %}{{x.marked}} / {{x.roster}} marked{% elif x.my_status %}{{ pf.att_badge(x.my_status) }}{% endif %}{% endif %}
+    </span>
+    {% if role=='teacher' %}<a class="btn sm {{'ghost' if x.future or x.status=='cancelled'}}" href="/academic/session/{{x.id}}">{{ ui.icon('check-square') }}{{ 'View' if x.future or x.status=='cancelled' else 'Attendance' }}</a>{% endif %}
+  </li>{% endfor %}</ul>
+{%- endmacro %}
+
+{% macro today_and_week(sched, role) -%}
+<section class="card mb-18" id="today">
+  <div class="card-head"><h2 class="card-title">Today <span class="count">{{sched.today_items|length}}</span></h2><span class="small muted">{{sched.today.strftime('%A, %d %B')}}</span></div>
+  {% if sched.today_items %}{{ classes(sched.today_items, role) }}{% else %}{{ ui.empty('No classes today', 'Your next classes are in the weekly schedule below.', 'calendar') }}{% endif %}
+</section>
+{{ week(sched, role, true) }}
+{%- endmacro %}
+
+{% macro week(sched, role, compact=false) -%}
+<section class="card mb-18" id="week">
+  <div class="card-head"><h2 class="card-title">{{ 'This week' if compact else 'Week' }} <span class="small muted">{{sched.week_start.strftime('%d %b')}} – {{sched.week_end.strftime('%d %b %Y')}}</span></h2>
+    {% if compact %}<a class="btn ghost sm" href="/academic/my-schedule">Full schedule {{ ui.icon('chevron') }}</a>{% endif %}</div>
+  {% for d in sched.days %}{% if d['items'] or not compact %}
+    <div class="sched-day {{'is-today' if d.is_today}}"><div class="sched-day-head">{{d.label}}{% if d.is_today %} {{ ui.status('current','today') }}{% endif %}</div>
+      {% if d['items'] %}{{ classes(d['items'], role) }}{% else %}<div class="sched-none">No classes</div>{% endif %}</div>
+  {% endif %}{% endfor %}
+  {% if compact and not (sched.days|selectattr('items')|list) %}{{ ui.empty('No classes this week', 'The timetable is set by an administrator.', 'calendar') }}{% endif %}
+</section>
+{%- endmacro %}

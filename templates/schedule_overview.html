@@ -1,0 +1,21 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'schedule' %}{% set page_title = 'Schedule' %}
+{% block page %}
+<div class="page-head"><div><h1 class="page-title">Schedule</h1><p class="page-sub">Weekly class slots per course. Dated classes are generated from the semester's teaching weeks.</p></div></div>
+<form class="filters" method="get" action="/academic/schedule">
+  <div class="field"><label for="sc-sem">Semester</label><select id="sc-sem" name="semester" class="input" data-autosubmit {{'disabled' if not semesters}}>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if sem and s.id==sem.id}}>{{s.label}}{{' (current)' if s.is_current}}{{' – closed' if s.status=='closed'}}</option>{% else %}<option>No semesters</option>{% endfor %}</select></div>
+  <noscript><button class="btn">Show</button></noscript>
+</form>
+{% if sem and not sem.teaching_weeks %}<div class="banner">{{ ui.icon('info') }}<span>{{sem.label}} has no teaching weeks yet, so classes cannot be generated. Set them under <a class="textlink" href="/academic/semesters">Semesters → Edit</a>.</span></div>{% endif %}
+<section class="card">
+{% if rows %}<div class="table-wrap"><table class="table">
+  <thead><tr><th>Course</th><th>Group</th><th>Teacher</th><th class="num">Students</th><th class="num">Slots</th><th class="num">Classes</th><th class="num">Scheduled</th><th>Absence</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead>
+  <tbody>{% for r in rows %}<tr>
+    <td><a class="rowlink" href="/academic/schedule/{{r.id}}">{{r.name}}</a> <span class="code">{{r.code}}</span></td><td>{{r.group_code_snapshot}}</td><td>{{r.teacher_name or '—'}}</td>
+    <td class="num">{{r.students}}</td><td class="num">{{r.slots}}</td><td class="num">{{r.sessions}}</td>
+    <td class="num">{{ ((r.minutes|float / 60)|num) }} h{% if r.contact_hours is not none %}<span class="sub">of {{r.contact_hours|num}} h planned</span>{% else %}<span class="sub">planned hours not set</span>{% endif %}</td>
+    <td>{% if r.schedule_confirmed_at %}<span class="badge ok">Confirmed</span>{% elif r.sessions %}<span class="badge warn">Incomplete</span>{% else %}<span class="muted small">Not set</span>{% endif %}</td>
+    <td><div class="actions"><a class="btn sm" href="/academic/schedule/{{r.id}}">{{ ui.icon('calendar') }}Timetable</a></div></td></tr>{% endfor %}</tbody></table></div>
+{% else %}{{ ui.empty('No courses in this semester', 'Assign a subject to a group first, then build its timetable here.', 'book', ('Assign course','/academic/courses?assign=1')) }}{% endif %}
+</section>
+{% endblock %}

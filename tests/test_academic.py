@@ -134,7 +134,8 @@ def test_subject_create_and_duplicate_are_reported_without_writing():
     record=None
     request.session.clear();queries.clear()
     assert endpoint(request,'Data Structures','cs 102','',0,'ok')=='/academic/courses'
-    assert ('CS-102','Data Structures','') in [p for q,p in queries if 'INSERT INTO subjects' in q]
+    # Credits and planned contact hours are not given here, so they are stored as NULL ("not set").
+    assert ('CS-102','Data Structures','',None,None) in [p for q,p in queries if 'INSERT INTO subjects' in q]
     assert request.session['academic_notice']
 
 

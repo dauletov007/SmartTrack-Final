@@ -1,4 +1,4 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}{% import '_schedule.html' as sc %}
 {% set nav_active = 'overview' %}{% set page_title = 'Overview' %}
 {% block page %}
 <div class="page-head">
@@ -17,6 +17,7 @@
 </div>
 
 {% if user.role=='teacher' %}
+{{ sc.today_and_week(schedule, 'teacher') }}
 <section class="stats four">
   <a class="stat" href="/academic"><span class="stat-label">{{ ui.icon('book') }}Assigned courses</span><span class="stat-value">{{courses|length}}</span></a>
   <div class="stat"><span class="stat-label">{{ ui.icon('users') }}Students</span><span class="stat-value">{{student_total}}</span></div>
@@ -42,6 +43,7 @@
 </div>
 
 {% elif user.role=='student' %}
+{{ sc.today_and_week(schedule, 'student') }}
 {% set rec = perf %}{% set charts = dashboard_charts(rec) %}
 <form class="filters" method="get" action="/dashboard">
   <div class="field"><label for="d-sem">Current semester</label>
@@ -49,12 +51,14 @@
   <noscript><button class="btn">Show</button></noscript>
 </form>
 {{ pf.grade_warnings(rec) }}
+{{ pf.attendance_warnings(rec) }}
 <section class="stats four">
   <a class="stat" href="/academic/my-grade-history{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}"><span class="stat-label">{{ ui.icon('chart') }}Overall average</span><span class="stat-value">{{rec.average|pct}}{% if rec.letter %}<span class="metric-letter">{{rec.letter}}</span>{% endif %}</span><span class="stat-note">{{ 'Pass' if rec.passed else ('Fail' if rec.passed is not none else ('provisional — final grades not complete' if rec.average is not none else 'no graded work yet')) }}</span></a>
-  <a class="stat" href="/academic/my-attendance{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}"><span class="stat-label">{{ ui.icon('check-square') }}Attendance</span><span class="stat-value" {% if rec.attendance is not none and rec.attendance < 80 %}style="color:var(--bad)"{% endif %}>{{rec.attendance|pct}}</span><span class="stat-note">{{rec.att.present}} present · {{rec.att.absent}} absent</span></a>
+  <a class="stat" href="/academic/my-attendance{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}"><span class="stat-label">{{ ui.icon('check-square') }}Absence</span><span class="stat-value" {% if rec.retakes %}style="color:var(--bad)"{% endif %}>{{rec.absence.percent or '—'}}</span><span class="stat-note">{% if rec.retakes %}{{rec.retakes|length}} retake{{'s' if rec.retakes|length != 1}} required{% else %}{{ rec.absence.hours or rec.absence.label }}{% endif %}</span></a>
   <a class="stat" href="/academic"><span class="stat-label">{{ ui.icon('book') }}Enrolled courses</span><span class="stat-value">{{rec.subjects}}</span><span class="stat-note">{{rec.graded_subjects}} with grades</span></a>
   <a class="stat" href="/academic/my-group"><span class="stat-label">{{ ui.icon('group') }}Academic group</span><span class="stat-value text">{{ group.group_code if group else 'Not assigned' }}</span></a>
 </section>
+{{ pf.gpa_cards(gpa, perf_semester, lang) }}
 {% if coach_enabled or coach_state %}
 <section class="card mb-18" id="student-coach">
   <div class="card-head"><h2 class="card-title">{{ 'ИИ-помощник' if lang=='ru' else 'AI study assistant' }}</h2></div>
@@ -132,7 +136,7 @@
       <div class="stat"><span class="stat-label">Group</span><span class="stat-value text">{{ ch.group.group_code if ch.group else '—' }}</span></div>
       <a class="stat" href="/academic/parent/{{ch.id}}?tab=grades"><span class="stat-label">Average</span><span class="stat-value">{{ch.perf.average|pct}}</span></a>
       <a class="stat" href="/academic/parent/{{ch.id}}?tab=courses"><span class="stat-label">Courses</span><span class="stat-value">{{ch.courses|length}}</span></a>
-      <a class="stat" href="/academic/parent/{{ch.id}}?tab=attendance"><span class="stat-label">Attendance</span><span class="stat-value" {% if ch.perf.attendance_alerts %}style="color:var(--bad)"{% endif %}>{{ch.perf.attendance|pct}}</span></a>
+      <a class="stat" href="/academic/parent/{{ch.id}}?tab=attendance"><span class="stat-label">Absence</span><span class="stat-value" {% if ch.perf.attendance_alerts %}style="color:var(--bad)"{% endif %}>{{ch.perf.absence.percent or '—'}}</span></a>
     </div></div>
     {% if ch.grades %}<div class="table-wrap"><table class="table"><thead><tr><th>Recent grade</th><th>Course</th><th class="num">Score</th></tr></thead><tbody>
       {% for g in ch.grades %}<tr><td><span class="strong">{{g.title}}</span><span class="sub">{{g.updated_at|dt}}</span></td><td>{{g.name}}</td><td class="num">{{ ui.score(g.score, g.max_score) }}</td></tr>{% endfor %}</tbody></table></div>

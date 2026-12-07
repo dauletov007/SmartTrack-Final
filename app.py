@@ -94,15 +94,69 @@ def setup():
         from academic import migrate
         migrate(c)
 
-def send_mail(to,subject,body):
-    host=os.getenv('SMTP_HOST',''); user=os.getenv('SMTP_USER','');pw=os.getenv('SMTP_PASSWORD','')
-    if host and user and pw:
+# --- Email delivery ------------------------------------------------------------------------------------------------
+# EMAIL_PROVIDER chooses the transport: 'brevo' or 'resend' (HTTPS API on port 443, works where SMTP ports are blocked,
+# e.g. Render Free), 'smtp' (local use), or 'console' (DEVELOPMENT_EMAIL, local testing). Unset: the first one configured
+# in that order. A failed delivery raises an exception whose text never contains the message body (one-time codes).
+EMAIL_TIMEOUT=15
+EMAIL_API_URLS={'brevo':'https://api.brevo.com/v3/smtp/email','resend':'https://api.resend.com/emails'}
+
+class EmailError(RuntimeError):
+    pass
+
+def email_provider():
+    chosen=os.getenv('EMAIL_PROVIDER','').strip().lower()
+    if chosen:
+        if chosen not in ('brevo','resend','smtp','console'):raise EmailError('Unknown EMAIL_PROVIDER %r (use brevo, resend, smtp or console)'%chosen)
+        return chosen
+    if os.getenv('BREVO_API_KEY'):return 'brevo'
+    if os.getenv('RESEND_API_KEY'):return 'resend'
+    if os.getenv('SMTP_HOST') and os.getenv('SMTP_USER') and os.getenv('SMTP_PASSWORD'):return 'smtp'
+    if os.getenv('DEVELOPMENT_EMAIL')=='1':return 'console'
+    return ''
+
+def _post_json(url,headers,payload):
+    import urllib.request, urllib.error
+    req=urllib.request.Request(url,data=json.dumps(payload).encode('utf-8'),method='POST',
+                               headers={'Content-Type':'application/json','Accept':'application/json','User-Agent':'SmartTrack',**headers})
+    try:
+        with urllib.request.urlopen(req,timeout=EMAIL_TIMEOUT) as r:
+            if r.status>=300:raise EmailError('Email API answered HTTP %d'%r.status)
+    except urllib.error.HTTPError as e:
+        raise EmailError('Email API answered HTTP %d'%e.code) from None      # the response may echo the request: not kept
+    except urllib.error.URLError as e:
+        raise EmailError('Email API unreachable (%s)'%type(e.reason).__name__) from None
+
+def _api_sender(provider):
+    address=os.getenv('EMAIL_FROM','').strip()
+    if not address:raise EmailError('Set EMAIL_FROM to the verified sender address for %s'%provider)
+    return address,os.getenv('EMAIL_FROM_NAME','SmartTrack').strip() or 'SmartTrack'
+
+def send_mail(to,subject,body,secret=False):
+    """Send one plain-text email. secret=True: the body holds a one-time code; it is never printed or logged."""
+    provider=email_provider()
+    if provider=='brevo':
+        key=os.getenv('BREVO_API_KEY','')
+        if not key:raise EmailError('Set BREVO_API_KEY')
+        address,name=_api_sender('Brevo')
+        _post_json(EMAIL_API_URLS['brevo'],{'api-key':key},
+                   {'sender':{'email':address,'name':name},'to':[{'email':to}],'subject':subject,'textContent':body})
+    elif provider=='resend':
+        key=os.getenv('RESEND_API_KEY','')
+        if not key:raise EmailError('Set RESEND_API_KEY')
+        address,name=_api_sender('Resend')
+        _post_json(EMAIL_API_URLS['resend'],{'Authorization':'Bearer '+key},
+                   {'from':'%s <%s>'%(name,address),'to':[to],'subject':subject,'text':body})
+    elif provider=='smtp':
+        host=os.getenv('SMTP_HOST','');user=os.getenv('SMTP_USER','');pw=os.getenv('SMTP_PASSWORD','')
         msg=EmailMessage();msg['From']=os.getenv('SMTP_FROM',user);msg['To']=to;msg['Subject']=subject;msg.set_content(body)
-        with smtplib.SMTP(host,int(os.getenv('SMTP_PORT','587')),timeout=15) as s:
+        with smtplib.SMTP(host,int(os.getenv('SMTP_PORT','587')),timeout=EMAIL_TIMEOUT) as s:
             s.starttls(context=ssl.create_default_context());s.login(user,pw);s.send_message(msg)
-    elif os.getenv('DEVELOPMENT_EMAIL')=='1':
+    elif provider=='console':
+        if secret:
+            print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n(body hidden: it contains a one-time code; configure an email provider to receive it)\n',flush=True);return
         print('\n[LOCAL TEST EMAIL] TO:',to,'\nSUBJECT:',subject,'\n'+body+'\n',flush=True)
-    else:raise RuntimeError('Email not configured: set SMTP credentials or DEVELOPMENT_EMAIL=1 (local testing only)')
+    else:raise EmailError('Email not configured: set BREVO_API_KEY or RESEND_API_KEY (HTTPS), SMTP credentials, or DEVELOPMENT_EMAIL=1 (local testing only)')
 
 def issue_code(c,uid,purpose,minutes=10):
     c.execute('UPDATE codes SET consumed=TRUE WHERE user_id=%s AND purpose=%s AND NOT consumed',(uid,purpose))
@@ -246,7 +300,7 @@ def register(req:Request,full_name:str=Form(...),email:str=Form(...),password:st
     try:send_mail(email,'SmartTrack — email verification',f'Your SmartTrack verification code is: {code}\nValid for 10 minutes. Do not share it.')
     except Exception:
         logger.exception('Registration email delivery failed')
-        return view(req,'message',heading='Account created',message='Email delivery failed. Check SMTP settings and use Resend code on the verification page.',next_url=email_step('/verify', email))
+        return view(req,'message',heading='Account created',message='Email delivery failed. Check the email settings and use Resend code on the verification page.',next_url=email_step('/verify', email))
     return go(email_step('/verify', email))
 @app.get('/verify')
 def verify_page(req:Request,email:str=''):return view(req,'verify',email=email)
@@ -294,10 +348,74 @@ def teacher_approval(req:Request,email:str=Form(...),code:str=Form(...),csrf_tok
         c.execute("UPDATE users SET teacher_status='approved' WHERE id=%s",(u['id'],))
     return view(req,'message',heading='Teacher approved',message='Your teacher account is now active. Please log in.',next_url='/login')
 @app.get('/login')
-def login_page(req:Request):return view(req,'login')
+def login_page(req:Request):
+    req.session.pop('pending',None)   # opening the form again abandons an unfinished code step
+    return view(req,'login')
+
+# --- Login code (second step of every new login) -------------------------------------------------------------------
+# After a valid password and the usual account checks a one-time code goes to the account's verified email. The session
+# is created only when the code is verified; until then the browser holds only a signed "pending" marker that grants
+# nothing. Login codes use their own purpose ('login') so they can never be confused with registration ('email') or
+# password reset ('reset') codes; issue_code() invalidates the previous code, use_code() makes a code single-use.
+LOGIN_CODE_MINUTES=5          # short-lived
+LOGIN_SEND_COOLDOWN=60        # seconds between resends
+LOGIN_SENDS_PER_HOUR=5        # codes per account per hour (first send and resends together)
+LOGIN_VERIFY_FAILS=5          # wrong codes per 15 minutes before verification is locked for the account
+LOGIN_PENDING_SECONDS=600
+
+def mask_email(email):
+    name,_,domain=email.partition('@')
+    return (name[:1]+'***' if len(name)>1 else name+'***')+'@'+domain
+
+def send_login_code(u,resend=False):
+    """Issue and email a login code. Returns 'sent', 'wait', 'limit' or 'failed'. The code is never logged."""
+    with db() as c:
+        last=c.execute("SELECT created_at FROM codes WHERE user_id=%s AND purpose='login' ORDER BY id DESC LIMIT 1",(u['id'],)).fetchone()
+        if resend and last and now()-last['created_at']<LOGIN_SEND_COOLDOWN:return 'wait'
+        sent=c.execute("SELECT COUNT(*) n FROM codes WHERE user_id=%s AND purpose='login' AND created_at>%s",(u['id'],now()-3600)).fetchone()['n']
+        if sent>=LOGIN_SENDS_PER_HOUR:return 'limit'
+        code=issue_code(c,u['id'],'login',LOGIN_CODE_MINUTES)
+        code_id=c.execute("SELECT id FROM codes WHERE user_id=%s AND purpose='login' ORDER BY id DESC LIMIT 1",(u['id'],)).fetchone()['id']
+    try:
+        send_mail(u['email'],'SmartTrack — login code',f'Your SmartTrack login code is: {code}\nValid for {LOGIN_CODE_MINUTES} minutes and works once. If this was not you, change your password.',secret=True)
+    except Exception as e:
+        logger.error('Login code email delivery failed (%s)',str(e) if isinstance(e,EmailError) else type(e).__name__)   # never the code
+        with db() as c:c.execute('DELETE FROM codes WHERE id=%s',(code_id,))      # an undelivered code must not count or stay valid
+        return 'failed'
+    return 'sent'
+
+# --- Demo mode (defense demo only) ---------------------------------------------------------------------------------
+# Off by default. With DEMO_MODE=1 the accounts listed in DEMO_LOGIN_EMAILS (comma separated, at most three, never an
+# admin) sign in with their password alone. Every other account, and every account when the mode is off, still needs the
+# emailed code. The password check and the blocked / unverified / unapproved-teacher checks run first, as always.
+DEMO_MAX_ACCOUNTS=3
+DEMO_ROLES=('student','teacher','parent')
+
+def demo_accounts():
+    if os.getenv('DEMO_MODE','')!='1':return frozenset()
+    emails=frozenset(e.strip().lower() for e in os.getenv('DEMO_LOGIN_EMAILS','').split(',') if e.strip())
+    if len(emails)>DEMO_MAX_ACCOUNTS:
+        logger.error('DEMO_LOGIN_EMAILS lists more than %d accounts; demo sign-in is disabled.',DEMO_MAX_ACCOUNTS);return frozenset()
+    return emails
+
+if os.getenv('DEMO_MODE','')=='1':logger.warning('DEMO_MODE is on: up to %d allowlisted accounts sign in with a password only. Never enable it on the main site.',DEMO_MAX_ACCOUNTS)
+
+def demo_login_allowed(u):
+    return u['role'] in DEMO_ROLES and u['email'].lower() in demo_accounts()
+
+def pending_login(req):
+    p=req.session.get('pending')
+    if not isinstance(p,dict) or now()-int(p.get('at',0))>LOGIN_PENDING_SECONDS:
+        req.session.pop('pending',None);return None
+    return p
+
+def login_code_view(req,u,**extra):
+    return view(req,'login_code',masked=mask_email(u['email']),**extra)
+
 @app.post('/login')
 def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);email=email.strip().lower()
+    req.session.pop('pending',None)
     with db() as c:
         a=c.execute('SELECT * FROM login_attempts WHERE email=%s',(email,)).fetchone()
         if a and a['count']>=5 and now()-a['last_at']<900:return view(req,'login',error='Too many attempts. Try again in 15 minutes.')
@@ -310,8 +428,54 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
     if u['blocked']:return view(req,'login',error='This account is blocked.')
     if not u['verified']:return go(email_step('/verify', email))
     if u['role']=='teacher' and u['teacher_status']!='approved':return go(email_step('/teacher-approval', email))
+    if demo_login_allowed(u):
+        language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
+        return go('/dashboard')
+    result=send_login_code(u)
+    if result=='failed':return view(req,'login',error='We could not send the login code. You are not signed in. Please try again in a moment.')
+    if result=='limit':return view(req,'login',error='Too many login codes were requested. Try again in an hour.')
+    req.session['pending']={'uid':u['id'],'sv':u['session_version'],'at':now()}
+    return go('/login/code')
+
+@app.get('/login/code')
+def login_code_page(req:Request):
+    p=pending_login(req)
+    if not p:return go('/login')
+    with db() as c:u=c.execute('SELECT email FROM users WHERE id=%s',(p['uid'],)).fetchone()
+    if not u:return go('/login')
+    return login_code_view(req,u)
+
+@app.post('/login/code')
+def login_code(req:Request,code:str=Form(...),csrf_token:str=Form(...)):
+    guard(req,csrf_token);p=pending_login(req)
+    if not p:return go('/login')
+    key=f"logincode:{p['uid']}"
+    with db() as c:
+        u=c.execute('SELECT * FROM users WHERE id=%s',(p['uid'],)).fetchone()
+        if not u or u['blocked'] or not u['verified'] or u['session_version']!=p['sv'] or (u['role']=='teacher' and u['teacher_status']!='approved'):
+            req.session.pop('pending',None);return view(req,'login',error='Please log in again.')
+        a=c.execute('SELECT * FROM login_attempts WHERE email=%s',(key,)).fetchone()
+        if a and a['count']>=LOGIN_VERIFY_FAILS and now()-a['last_at']<900:
+            return login_code_view(req,u,error='Too many wrong codes. Try again in 15 minutes.')
+        if not use_code(c,u['id'],'login',code):
+            c.execute('INSERT INTO login_attempts(email,count,last_at) VALUES(%s,1,%s) ON CONFLICT(email) DO UPDATE SET count=CASE WHEN login_attempts.last_at<%s THEN 1 ELSE login_attempts.count+1 END,last_at=%s',(key,now(),now()-900,now()))
+            return login_code_view(req,u,error='Wrong or expired code. Check the latest email or request a new code.')
+        c.execute('DELETE FROM login_attempts WHERE email=%s',(key,))
     language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
     return go('/dashboard')
+
+@app.post('/login/code/resend')
+def login_code_resend(req:Request,csrf_token:str=Form(...)):
+    guard(req,csrf_token);p=pending_login(req)
+    if not p:return go('/login')
+    with db() as c:u=c.execute('SELECT * FROM users WHERE id=%s',(p['uid'],)).fetchone()
+    if not u or u['blocked'] or not u['verified'] or u['session_version']!=p['sv']:
+        req.session.pop('pending',None);return go('/login')
+    result=send_login_code(u,resend=True)
+    if result=='sent':return login_code_view(req,u,notice='A new code was sent. Earlier codes no longer work.')
+    if result=='wait':return login_code_view(req,u,error='Wait %d seconds before requesting another code.'%LOGIN_SEND_COOLDOWN)
+    if result=='limit':return login_code_view(req,u,error='Too many codes were requested. Try again in an hour.')
+    return login_code_view(req,u,error='We could not send the code. Please try again in a moment.')
 @app.post('/logout')
 def logout(req:Request,csrf_token:str=Form(...)):
     guard(req,csrf_token);req.session.clear();return go('/')
@@ -639,6 +803,10 @@ from academic import install as install_academic
 install_academic(app,db,view,require,guard,now,audit,go)
 from insights import install_insights, dashboard_charts
 install_insights(app,db,view,require,guard,now,audit,go)
+from schedule import install_schedule
+install_schedule(app,db,view,require,guard,now,audit,go)
+from absence import install_absence
+install_absence(app,db,view,require,guard,now,audit,go)
 tpl.env.globals['dashboard_charts']=dashboard_charts
 
 def check_schema():
@@ -649,7 +817,11 @@ def check_schema():
             ok=c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='status'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='attendance_records'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='weight'").fetchone() and \
-               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='student_coach_requests'").fetchone()
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='student_coach_requests'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='course_enrollments'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='subjects' AND column_name='contact_hours'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='class_sessions'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='course_offerings' AND column_name='credits_frozen'").fetchone()
         if not ok:
             logger.error('SmartTrack database schema is out of date. Back up the database, then run: /usr/bin/python3 app.py init-db')
             print('\n*** SmartTrack: database schema is out of date. Back up, then run: /usr/bin/python3 app.py init-db ***\n',flush=True)

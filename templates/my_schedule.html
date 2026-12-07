@@ -1,0 +1,12 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_schedule.html' as sc %}
+{% set nav_active = 'schedule' %}{% set page_title = 'Schedule' %}
+{% block page %}
+<div class="page-head"><div><h1 class="page-title">Schedule</h1><p class="page-sub">Classes of your {{ 'courses' if user.role=='teacher' else 'enrolled courses' }}: subject, time, room and type.</p></div>
+  <div class="page-actions">
+    <a class="btn" href="/academic/my-schedule?week={{sched.prev.isoformat()}}">{{ ui.icon('back') }}Previous</a>
+    <a class="btn {{'primary' if not sched.is_current_week}}" href="/academic/my-schedule">This week</a>
+    <a class="btn" href="/academic/my-schedule?week={{sched.next.isoformat()}}">Next {{ ui.icon('chevron') }}</a></div></div>
+{% if sched.is_current_week %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">Today <span class="count">{{sched.today_items|length}}</span></h2><span class="small muted">{{sched.today.strftime('%A, %d %B')}}</span></div>
+  {% if sched.today_items %}{{ sc.classes(sched.today_items, user.role) }}{% else %}{{ ui.empty('No classes today', '', 'calendar') }}{% endif %}</section>{% endif %}
+{{ sc.week(sched, user.role) }}
+{% endblock %}

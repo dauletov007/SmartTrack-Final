@@ -74,20 +74,32 @@ def test_different_maximum_scores_and_weight_changes():
     assert perf.course_result(changed)['final_grade'] == D(5) + D(50) + D(30)
 
 
-@pytest.mark.parametrize('pct,letter,passed', [(D(100), 'A', True), (D(90), 'A', True), (D('89.99'), 'B', True), (D(80), 'B', True),
-                                               (D(79), 'C', True), (D(70), 'C', True), (D(60), 'D', True), (D('59.99'), 'E', True),
-                                               (D(55), 'E', True), (D('50.00'), 'E', True), (D('49.99'), 'F', False), (D(0), 'F', False)])
+@pytest.mark.parametrize('pct,letter,passed', [
+    (D(100), 'A', True), (D(95), 'A', True), (D('94.99'), 'A-', True), (D(90), 'A-', True), (D('89.99'), 'B+', True),
+    (D(85), 'B+', True), (D(84), 'B', True), (D(80), 'B', True), (D(79), 'B-', True), (D(75), 'B-', True),
+    (D(74), 'C+', True), (D(70), 'C+', True), (D(69), 'C', True), (D(65), 'C', True), (D(64), 'C-', True),
+    (D(60), 'C-', True), (D('59.99'), 'D+', True), (D(55), 'D+', True), (D(54), 'D', True), (D('50.00'), 'D', True),
+    (D('49.99'), 'FX', False), (D(25), 'FX', False), (D('24.99'), 'F', False), (D(0), 'F', False)])
 def test_letter_scale_and_pass(pct, letter, passed):
     assert perf.letter_grade(pct) == letter and perf.passed(pct) is passed
-    assert (letter == 'F') == (passed is False)          # never Pass and F at the same time
+    assert (letter in ('F', 'FX')) == (passed is False)    # never Pass and a failing letter at the same time
     assert perf.letter_grade(None) is None and perf.passed(None) is None
+
+
+def test_fx_becomes_f_when_prefinal_is_below_16():
+    assert perf.letter_grade(30, D(15)) == 'F' and perf.letter_grade(30, D(16)) == 'FX'
+    assert perf.letter_grade(55, D(15)) == 'D+'            # only the FX band is affected
+    low = perf.course_result([A('prefinal', 60, 100, 15), A('final', 40, 100, 30)])
+    assert low['final_grade'] == D('21') and low['letter'] == 'F'
+    fx = perf.course_result([A('prefinal', 60, 100, 40), A('final', 40, 100, 20)])
+    assert fx['final_grade'] == D('32') and fx['letter'] == 'FX'
 
 
 def test_pass_fail_and_low_performance_warning_are_independent():
     fail = perf.course_result([A('prefinal', 60, 100, 49), A('final', 40, 100, 49)])
     assert fail['final_grade'] == D(49) and fail['passed'] is False and fail['low_grade']
     warn = perf.course_result([A('prefinal', 60, 100, 55), A('final', 40, 100, 55)])
-    assert warn['passed'] is True and warn['low_grade'] and warn['letter'] == 'E'
+    assert warn['passed'] is True and warn['low_grade'] and warn['letter'] == 'D+'
     ok = perf.course_result([A('prefinal', 60, 100, 60), A('final', 40, 100, 60)])
     assert ok['passed'] is True and not ok['low_grade']
     edge = perf.course_result([A('prefinal', 60, 10000, '4999.9'), A('final', 40, 10000, '4999.9')])

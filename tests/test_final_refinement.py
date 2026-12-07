@@ -209,9 +209,9 @@ def test_pass_fail_boundaries_and_warning_through_the_app():
     t.submit('/academic/grades', {'assessment_id': pre, 'student_id': [w.s1, w.s2], 'score': ['49.99', '55']})
     t.submit('/academic/grades', {'assessment_id': fin, 'student_id': [w.s1, w.s2], 'score': ['49.99', '55']})
     alice = Session('alice@test.io').get('/academic/my-grade-history').text
-    assert '>49.99</span>' in alice and '>Fail<' in alice and '>F<' in alice and 'Low performance warning' in alice
+    assert '>49.99</span>' in alice and '>Fail<' in alice and '>FX<' in alice and 'Low performance warning' in alice
     bob = Session('bob@test.io').get('/academic/my-grade-history').text
-    assert '>55</span>' in bob and '>Pass<' in bob and '>E<' in bob and 'Low performance warning' in bob
+    assert '>55</span>' in bob and '>Pass<' in bob and '>D+<' in bob and 'Low performance warning' in bob
     g = grade_of(pre, w.s1); t.submit('/academic/grade/edit', {'grade_id': g['id'], 'score': '50', 'version': 1})
     g = grade_of(fin, w.s1); t.submit('/academic/grade/edit', {'grade_id': g['id'], 'score': '50', 'version': 1})
     alice = Session('alice@test.io').get('/academic/my-grade-history').text
@@ -434,4 +434,4 @@ def test_teacher_navigation_and_parent_attendance_tab():
     nav = p.get('/dashboard').text.split('class="sb-nav"')[1].split('</nav>')[0]
     assert re.findall(r'<span>([^<]+)</span>', nav) == ['Overview', 'Child Performance', 'Profile']
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
-    assert 'attendance-summary' in page and '0%' in page and 'Attendance warning: Alice Brown' in page
+    assert 'attendance-summary' in page and 'Schedule not set' in page and 'Retake required' not in page      # unscheduled legacy attendance: no absence figure, no alert

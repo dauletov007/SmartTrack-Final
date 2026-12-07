@@ -27,12 +27,8 @@ def install_insights(app, db, view, require, guard, now, audit, go):
         except ValueError:
             return None
 
-    def roster(c, group_id):
-        if not group_id:
-            return []
-        return c.execute('''SELECT u.id, u.full_name, u.email FROM group_memberships m JOIN users u ON u.id=m.student_id
-            WHERE m.group_id=%s AND m.until_at IS NULL AND u.role='student' AND NOT u.blocked
-            ORDER BY u.full_name, u.id''', (group_id,)).fetchall()
+    def roster(c, offering_id):
+        return perf.offering_roster(c, offering_id)
 
     # ------------------------------------------------------------------ US13: record / edit attendance
     @app.post('/academic/attendance')
@@ -66,6 +62,13 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 raise FormError(400, 'Attendance cannot be recorded for a future date.', back)
             if not 1 <= lesson_no <= 8:
                 raise FormError(400, 'Lesson number must be between 1 and 8.', back)
+            if c.execute("SELECT 1 FROM class_slots WHERE offering_id=%s AND status='active' LIMIT 1", (offering_id,)).fetchone():
+                # A timetable exists: attendance belongs to scheduled classes. Only earlier, unlinked lessons stay correctable.
+                old = c.execute('SELECT class_session_id FROM attendance_sessions WHERE offering_id=%s AND lesson_date=%s AND lesson_no=%s',
+                                (offering_id, d, lesson_no)).fetchone()
+                if not old or old['class_session_id'] is not None:
+                    raise FormError(409, 'This course has a timetable. Record or correct attendance from the scheduled class '
+                                    '(Schedule → the class).', back)
             if len(topic) > 200:
                 raise FormError(400, 'Topic must be at most 200 characters.', back)
             if not student_id or len(student_id) != len(status):
@@ -74,7 +77,7 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 raise FormError(400, 'Each student can appear only once.', back)
             if any(s not in perf.ATTENDANCE_STATUSES for s in status):
                 raise FormError(400, 'Only Present, Absent or Excused are allowed — choose one for every student.', back)
-            on_roster = {s['id'] for s in roster(c, o['group_id'])}
+            on_roster = {s['id'] for s in roster(c, offering_id)}
             if any(sid not in on_roster for sid in student_id):
                 raise HTTPException(403, 'Student is not on this course roster.')
             t = now()
@@ -114,7 +117,7 @@ def install_insights(app, db, view, require, guard, now, audit, go):
         u = require(req, 'teacher')
         with db() as c:
             courses = c.execute('''SELECT o.id, o.status, sub.code, sub.name, s.label, s.status semester_status, o.group_code_snapshot,
-                (SELECT COUNT(*) FROM group_memberships m WHERE m.group_id=o.group_id AND m.until_at IS NULL) students,
+                ''' + perf.roster_count_sql() + ''' students,
                 (SELECT COUNT(*) FROM attendance_sessions ss WHERE ss.offering_id=o.id) lessons,
                 (SELECT MAX(ss.lesson_date) FROM attendance_sessions ss WHERE ss.offering_id=o.id) last_lesson,
                 (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
@@ -124,8 +127,13 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id JOIN semesters s ON s.id=o.semester_id
                 WHERE o.teacher_id=%s ORDER BY (o.status='active' AND s.status='active') DESC, s.start_date DESC, sub.code''',
                                 (u['id'],)).fetchall()
-        rows = [dict(r, attendance=perf.attendance_pct(r['present'], r['absent']),
-                     open=(r['status'] == 'active' and r['semester_status'] == 'active')) for r in courses]
+            import absence
+            rows = []
+            for r in courses:
+                ids = [x['id'] for x in perf.offering_roster(c, r['id'])]
+                res = absence.results(c, [r['id']], ids)
+                rows.append(dict(r, absence=absence.pool(res.values()), retakes=sum(1 for a in res.values() if a['retake']),
+                                 open=(r['status'] == 'active' and r['semester_status'] == 'active')))
         return view(req, 'teacher_attendance', heading='Attendance', rows=rows, today=date.today().isoformat())
 
     # ------------------------------------------------------------------ US14 / US15 / US16: student views
@@ -152,8 +160,10 @@ def install_insights(app, db, view, require, guard, now, audit, go):
         u = require(req, 'student')
         with db() as c:
             semesters, sem, subjects, subject, rec = student_filters(c, u['id'], semester, subject)
+            import gpa as gpa_rules
+            gpa = gpa_rules.student_gpa(c, u['id'], sem['id'] if sem else None)       # always the signed-in student's own
         return view(req, 'academic_mygrades', heading='Grades', semesters=semesters, sem=sem, subjects=subjects,
-                    subject=subject, rec=rec, policy=policy_text())
+                    subject=subject, rec=rec, policy=policy_text(), gpa=gpa)
 
     # ------------------------------------------------------------------ US19: parent child selector
     @app.get('/academic/parent')
@@ -283,12 +293,11 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                     offs = perf.group_offerings(c, g['group_id'], sem['id'], u['id'])
                     s = perf.group_summary(c, g['group_id'], offs)
                     rows.append({'group': g, 'offerings': offs, 'students': len(s['students']), 'average': s['average'],
-                                 'attendance': s['attendance'], 'att': s['att'], 'course_averages': s['course_averages']})
+                                 'absence': s['absence'], 'retakes': s['retakes'], 'course_averages': s['course_averages']})
         charts = {}
         if rows:
             charts['grades'] = bar_chart([(r['group']['group_code'], r['average']) for r in rows], 'Average grade by group')
-            charts['attendance'] = bar_chart([(r['group']['group_code'], r['attendance']) for r in rows],
-                                             'Attendance by group', threshold=perf.LOW_ATTENDANCE_THRESHOLD)
+            charts['absence'] = bar_chart([(r['group']['group_code'], r['absence']['ratio']) for r in rows], 'Absence by group')
         return view(req, 'teacher_compare', heading='Class comparison', semesters=semesters, sem=sem, groups=groups,
                     selected=[g['group_id'] for g in selected], rows=rows, charts=charts,
                     too_few=len(group) == 1 or (bool(group) and len(selected) < 2))
@@ -297,7 +306,7 @@ def install_insights(app, db, view, require, guard, now, audit, go):
 def policy_text():
     return ('Course grade = Pre-Final (60%) + Final Exam (40%); each assessment contributes score ÷ max × weight. '
             'Until every assessment is graded, the percentage of graded work is shown as provisional (ungraded work is never '
-            'counted as zero). Pass at 50% or more. Letters: A ≥ 90, B ≥ 80, C ≥ 70, D ≥ 60, E ≥ 50, F < 50. '
+            'counted as zero). Pass at 50% or more. Letters and grade points: A 95+ (4.00), A- 90 (3.67), B+ 85 (3.33), B 80 (3.00), B- 75 (2.67), C+ 70 (2.33), C 65 (2.00), C- 60 (1.67), D+ 55 (1.33), D 50 (1.00), FX 25–49 and F below 25 (0.00). '
             'Low-performance warning below 60%.')
 
 

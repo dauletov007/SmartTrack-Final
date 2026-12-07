@@ -30,12 +30,12 @@
 <section class="stats four">
   <div class="stat"><span class="stat-label">Overall average{% if not rec.final %} (provisional){% endif %}</span><span class="stat-value">{{rec.average|pct}}{% if rec.letter %}<span class="metric-letter">{{rec.letter}}</span>{% endif %}</span></div>
   <div class="stat"><span class="stat-label">Result</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
-  <div class="stat"><span class="stat-label">Attendance</span><span class="stat-value">{{rec.attendance|pct}}</span></div>
+  <div class="stat"><span class="stat-label">Absence</span><span class="stat-value" {% if rec.retakes %}style="color:var(--bad)"{% endif %}>{{rec.absence.percent or '—'}}</span><span class="stat-note">{{ rec.absence.hours or rec.absence.label }}</span></div>
   <div class="stat"><span class="stat-label">Subjects</span><span class="stat-value">{{rec.subjects}}</span></div>
 </section>
 <section class="card mb-18"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}</section>
 <div class="grid cols-2">{% for cr in rec.courses %}
-  <section class="card"><div class="card-head"><div><h2 class="card-title">{{cr.offering.name}} <span class="code">{{cr.offering.code}}</span></h2><div class="small muted">Teacher: {{cr.offering.teacher_name or '—'}} · {{cr.offering.label}}</div></div><span class="row">{{ pf.course_grade(cr) }} {{ pf.result_badge(cr) }}</span></div>
+  <section class="card"><div class="card-head"><div><h2 class="card-title">{{cr.offering.name}} <span class="code">{{cr.offering.code}}</span></h2><div class="small muted">Teacher: {{cr.offering.teacher_name or '—'}} · {{cr.offering.label}} · section {{cr.offering.group_code_snapshot}}</div></div><span class="row">{{ pf.course_grade(cr) }} {{ pf.result_badge(cr) }}</span></div>
     {% if cr.assessments %}<div class="table-wrap"><table class="table fit"><thead><tr><th>Assessment</th><th>Category</th><th class="num">Score</th></tr></thead><tbody>
       {% for a in cr.assessments %}<tr><td class="strong">{{a.title}}</td><td>{{a.category|category}}{% if a.weight is not none %} · {{a.weight|num}}%{% endif %}</td><td class="num">{{ ui.score(a.score if a.graded else none, a.max_score) }}</td></tr>{% endfor %}</tbody></table></div>
     {% else %}<div class="card-body small muted">No assessments yet.</div>{% endif %}

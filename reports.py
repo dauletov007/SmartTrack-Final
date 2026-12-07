@@ -102,13 +102,13 @@ def build_pdf(report):
 
     if report['kind'] == 'group':
         story.append(Paragraph('Summary by student and subject', s_h2))
-        rows = [['Student', 'Subject', 'Graded', 'Course grade', 'Letter', 'Result', 'Present', 'Absent', 'Excused', 'Attendance']]
+        rows = [['Student', 'Subject', 'Graded', 'Course grade', 'Letter', 'Result', 'Present', 'Absent', 'Excused', 'Absence']]
         for st, rec in report['entries']:
             for cr in rec['courses']:
                 rows.append([st['full_name'], '%s %s' % (cr['offering']['code'], cr['offering']['name']),
                              '%d/%d' % (cr['graded'], cr['total']), grade_text(cr), cr['letter'] or '—',
                              result_text(cr), cr['att']['present'], cr['att']['absent'], cr['att']['excused'],
-                             fmt_pct(cr['attendance'])])
+                             absence_text(cr['absence'])])
             if not rec['courses']:
                 rows.append([st['full_name'], 'No courses in this period', '', '', '', '', '', '', '', ''])
         if len(rows) == 1:
@@ -118,8 +118,8 @@ def build_pdf(report):
         if report.get('group_summary'):
             gs = report['group_summary']
             story.append(Spacer(1, 3 * mm))
-            story.append(Paragraph('Group average: <b>%s</b> · Group attendance: <b>%s</b> · Students: <b>%d</b>'
-                                   % (fmt_pct(gs['average']), fmt_pct(gs['attendance']), len(gs['students'])), s_body))
+            story.append(Paragraph('Group average: <b>%s</b> · Group absence: <b>%s</b> · Retakes required: <b>%d</b> · Students: <b>%d</b>'
+                                   % (fmt_pct(gs['average']), absence_text(gs['absence']), gs['retakes'], len(gs['students'])), s_body))
 
     for i, (st, rec) in enumerate(report['entries']):
         if report['kind'] == 'group':
@@ -128,18 +128,18 @@ def build_pdf(report):
             story.append(Paragraph(st.get('email', ''), s_muted))
         else:
             story.append(Paragraph('Overall', s_h2))
-        story.append(Paragraph('Overall average: <b>%s</b>%s (%s) · Result: <b>%s</b> · Attendance: <b>%s</b> · Subjects: %d'
+        story.append(Paragraph('Overall average: <b>%s</b>%s (%s) · Result: <b>%s</b> · Absence: <b>%s</b> · Subjects: %d'
                                % (fmt_pct(rec['average']), '' if rec.get('final') else ' provisional', rec['letter'] or '—',
                                   result_text(rec),
-                                  fmt_pct(rec['attendance']), rec['subjects']), s_body))
+                                  absence_text(rec['absence']), rec['subjects']), s_body))
         if not rec['courses']:
             story.append(Paragraph('No courses, grades or attendance for this period.', s_muted))
         for cr in rec['courses']:
             o = cr['offering']
             block = [Paragraph('%s — %s' % (o['code'], o['name']), s_h3),
-                     Paragraph('Group %s · %s · Teacher: %s · Course grade %s · Letter %s · %s · Attendance %s%s'
+                     Paragraph('Group %s · %s · Teacher: %s · Course grade %s · Letter %s · %s · %s%s'
                                % (o['group_code_snapshot'], o['label'], o['teacher_name'] or '—', grade_text(cr),
-                                  cr['letter'] or '—', result_text(cr), fmt_pct(cr['attendance']),
+                                  cr['letter'] or '—', result_text(cr), absence_text(cr['absence'], cr['outcome']),
                                   '' if cr['structure']['complete'] else ' · Grading structure incomplete (%s%% of 100%% defined)'
                                   % num(cr['structure']['total_weight'])), s_muted)]
             if cr['assessments']:
@@ -184,7 +184,7 @@ def report_info(report):
             ('Generated', report['generated'].strftime('%Y-%m-%d %H:%M')),
             ('Grading policy', 'Course grade = Pre-Final 60% + Final Exam 40% (score ÷ max × weight); provisional = '
                                'weighted % of graded work; A≥90 B≥80 C≥70 D≥60 E≥50 F<50; Pass ≥50%; warning <60%'),
-            ('Attendance', 'Present / (Present + Absent) × 100; Excused excluded')]
+            ('Absence', 'Unexcused missed ÷ scheduled contact time × 100 (confirmed schedules); more than 30% = Retake required. Excused and unmarked classes excluded')]
     return rows
 
 
@@ -207,6 +207,14 @@ def _sheet(ws, header, rows, widths):
     ws.freeze_panes = ws.cell(row=header_row + 1, column=1)
 
 
+def absence_text(a, outcome=None):
+    """'Absence 20% · 6 of 30 contact hours · Retake required' or why there is no figure."""
+    text = a['text'].replace('Absence ', '', 1) if a['state'] == 'calculated' else a['text']
+    if a['state'] == 'calculated' and a['retake']:
+        text += ' · Retake required'
+    return text
+
+
 def _pct_cell(v):
     return None if v is None else float(round(v, 2))
 
@@ -222,7 +230,7 @@ def build_xlsx(report):
         ws.cell(row=ws.max_row, column=1).font = Font(bold=True)
     ws.append([])
     header = ['Student', 'Email', 'Subject code', 'Subject', 'Group', 'Semester', 'Teacher', 'Graded', 'Assessments',
-              'Course grade %', 'Grade status', 'Letter', 'Result', 'Present', 'Absent', 'Excused', 'Attendance %']
+              'Course grade %', 'Grade status', 'Letter', 'Result', 'Present', 'Absent', 'Excused', 'Absence %', 'Absence status']
     rows = []
     for st, rec in report['entries']:
         for cr in rec['courses']:
@@ -231,10 +239,10 @@ def build_xlsx(report):
                          o['teacher_name'] or '', cr['graded'], cr['total'], _pct_cell(cr['average']),
                          {'final': 'Final', 'provisional': 'Provisional'}.get(cr['state'], 'N/A'), cr['letter'] or '',
                          result_text(cr), cr['att']['present'], cr['att']['absent'], cr['att']['excused'],
-                         _pct_cell(cr['attendance'])])
+                         _pct_cell(cr['absence']['ratio']), cr['absence']['label'] if cr['absence']['state'] != 'calculated' else ('Retake required' if cr['absence']['retake'] else 'Within 30% limit')])
         if not rec['courses']:
-            rows.append([st['full_name'], st.get('email', ''), '', 'No courses in this period'] + [None] * 13)
-    _sheet(ws, header, rows, [24, 28, 12, 26, 11, 14, 20, 8, 12, 13, 12, 8, 11, 9, 9, 9, 13])
+            rows.append([st['full_name'], st.get('email', ''), '', 'No courses in this period'] + [None] * 14)
+    _sheet(ws, header, rows, [24, 28, 12, 26, 11, 14, 20, 8, 12, 13, 12, 8, 11, 9, 9, 9, 13, 20])
     ws.freeze_panes = None  # the summary sheet starts with report information, so nothing is frozen
     if not rows:
         ws.append(['No courses, grades or attendance for this period.'])
@@ -242,7 +250,8 @@ def build_xlsx(report):
         gs = report['group_summary']
         ws.append([])
         ws.append(['Group average %', _pct_cell(gs['average'])])
-        ws.append(['Group attendance %', _pct_cell(gs['attendance'])])
+        ws.append(['Group absence %', _pct_cell(gs['absence']['ratio'])])
+        ws.append(['Retakes required', gs['retakes']])
         ws.append(['Students', len(gs['students'])])
 
     g = wb.create_sheet('Grades')

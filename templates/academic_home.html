@@ -20,12 +20,12 @@
 <div class="page-head"><div><h1 class="page-title">My Courses</h1>
   <div class="page-meta"><a class="chip" href="/academic/my-group">{{ ui.icon('group') }}Group <strong>{{group.group_code if group else 'not assigned'}}</strong></a><span class="chip">{{ ui.icon('calendar') }}Semester <strong>{{semester.label if semester else '—'}}</strong></span></div></div>
   <div class="page-actions"><a class="btn" href="/academic/my-grade-history">{{ ui.icon('chart') }}All grades</a></div></div>
-{% if not group %}<div class="banner info">{{ ui.icon('info') }}<span>{% if pending_request %}Your request to join {{pending_request.group_code}} is waiting for approval.{% else %}You are not in a group yet, so no courses are shown.{% endif %}</span>{% if not pending_request %}<a class="textlink" href="/academic/my-group">Request to join</a>{% endif %}</div>{% endif %}
+{% if not group %}<div class="banner info">{{ ui.icon('info') }}<span>{% if pending_request %}Your request to join {{pending_request.group_code}} is waiting for approval.{% else %}You are not in an academic group yet{{ ', so only individually enrolled courses are shown' if rows else ', so no courses are shown' }}.{% endif %}</span>{% if not pending_request %}<a class="textlink" href="/academic/my-group">Request to join</a>{% endif %}</div>{% endif %}
 {% if rows %}<div class="course-grid">{% for o in rows %}
   <a class="course-card" href="/academic/offering/{{o.id}}">
     <div class="cc-top"><span class="code">{{o.code}}</span>{% if o.is_current %}{{ ui.status('current','current') }}{% else %}{{ ui.semester_badge(o.semester_status) }}{% endif %}</div>
     <div class="cc-title">{{o.name}}</div>
-    <div class="cc-meta"><span>{{ ui.icon('teacher') }}{{o.teacher_name or 'Teacher not assigned'}}</span><span>{{ ui.icon('calendar') }}{{o.label}} · {{o.group_code_snapshot}}</span></div>
+    <div class="cc-meta"><span>{{ ui.icon('teacher') }}{{o.teacher_name or 'Teacher not assigned'}}</span><span>{{ ui.icon('calendar') }}{{o.label}} · {{ ('section ' ~ o.group_code_snapshot ~ ' (individual)') if o.individual else o.group_code_snapshot }}</span></div>
     <div class="cc-foot"><span>{{o.assessments}} assessment{{'s' if o.assessments != 1}}</span><span>Open {{ ui.icon('chevron') }}</span></div>
   </a>{% endfor %}</div>
 {% elif group %}<section class="card">{{ ui.empty('No courses yet', 'No courses are assigned to ' ~ group.group_code ~ ' yet.', 'book') }}</section>{% endif %}

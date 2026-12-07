@@ -17,8 +17,8 @@
           <div class="form-actions left"><button class="btn primary" {{'disabled' if not groups}}>Send request</button></div>
         </form></div>{% endif %}
     </section>
-    {% if courses %}<section class="card"><div class="card-head"><h2 class="card-title">Group courses</h2></div>
-      <ul class="list">{% for o in courses %}<li><a class="item" href="/academic/offering/{{o.id}}"><span class="dot-icon">{{ ui.icon('book') }}</span><div class="grow"><div class="title">{{o.name}}</div><div class="desc">{{o.code}} · {{o.teacher_name or '—'}}</div></div><span class="meta">{{o.label}}</span></a></li>{% endfor %}</ul></section>{% endif %}
+    {% if courses %}<section class="card"><div class="card-head"><h2 class="card-title">My courses</h2></div>
+      <ul class="list">{% for o in courses %}<li><a class="item" href="/academic/offering/{{o.id}}"><span class="dot-icon">{{ ui.icon('book') }}</span><div class="grow"><div class="title">{{o.name}}</div><div class="desc">{{o.code}} · {{o.teacher_name or '—'}}{% if o.individual %} · section {{o.group_code_snapshot}} (individual enrollment){% endif %}</div></div><span class="meta">{{o.label}}</span></a></li>{% endfor %}</ul></section>{% endif %}
   </div>
   <div class="stack">
     <section class="card"><div class="card-head"><h2 class="card-title">Membership history</h2></div>

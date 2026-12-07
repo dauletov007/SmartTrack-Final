@@ -8,6 +8,7 @@
 <section class="card">{{ ui.empty('No grades for this selection', 'Grades appear when your teachers record results.' if semesters else 'You are not enrolled in any course yet.', 'chart') }}</section>
 {% else %}
 {{ pf.grade_warnings(rec) }}
+{{ pf.gpa_cards(gpa, sem, lang) }}
 <section class="stats four">
   <div class="stat"><span class="stat-label">{{ ui.icon('chart') }}Average{% if not rec.final %} (provisional){% endif %}</span><span class="stat-value">{{rec.average|pct}}<span class="metric-letter">{{rec.letter or ''}}</span></span></div>
   <div class="stat"><span class="stat-label">{{ ui.icon('check') }}Result</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
@@ -15,6 +16,8 @@
   <div class="stat"><span class="stat-label">{{ ui.icon('clipboard') }}Graded assessments</span><span class="stat-value">{{ rec.courses|sum(attribute='graded') }}</span></div>
 </section>
 <div class="stack">
+  <section class="card" id="gpa-section"><div class="card-head"><h2 class="card-title">{{ 'GPA по курсам' if lang == 'ru' else 'GPA by course' }}</h2></div>{{ pf.gpa_table(gpa, lang) }}
+    <div class="card-foot"><span>{{ 'GPA = сумма (баллы × кредиты) ÷ сумма кредитов. Учитываются только завершённые курсы; при повторном прохождении засчитывается последняя попытка.' if lang == 'ru' else 'GPA = sum(grade points × credits) ÷ sum(credits). Only finalized courses count; for a repeated subject the most recent attempt counts.' }}</span></div></section>
   <section class="card"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}
     <div class="card-foot"><span>{{policy}}</span></div></section>
   <section class="card"><div class="card-head"><h2 class="card-title">All assessments</h2><span class="small muted">Includes earlier groups and closed courses</span></div>{{ pf.grade_table(rec) }}</section>
