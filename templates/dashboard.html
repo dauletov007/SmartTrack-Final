@@ -1,4 +1,4 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}{% import '_schedule.html' as sc %}
 {% set nav_active = 'overview' %}{% set page_title = 'Overview' %}
 {% block page %}
 <div class="page-head">
@@ -17,6 +17,7 @@
 </div>
 
 {% if user.role=='teacher' %}
+{{ sc.today_and_week(schedule, 'teacher') }}
 <section class="stats four">
   <a class="stat" href="/academic"><span class="stat-label">{{ ui.icon('book') }}Assigned courses</span><span class="stat-value">{{courses|length}}</span></a>
   <div class="stat"><span class="stat-label">{{ ui.icon('users') }}Students</span><span class="stat-value">{{student_total}}</span></div>
@@ -42,6 +43,7 @@
 </div>
 
 {% elif user.role=='student' %}
+{{ sc.today_and_week(schedule, 'student') }}
 {% set rec = perf %}{% set charts = dashboard_charts(rec) %}
 <form class="filters" method="get" action="/dashboard">
   <div class="field"><label for="d-sem">Current semester</label>

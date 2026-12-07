@@ -62,6 +62,13 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 raise FormError(400, 'Attendance cannot be recorded for a future date.', back)
             if not 1 <= lesson_no <= 8:
                 raise FormError(400, 'Lesson number must be between 1 and 8.', back)
+            if c.execute("SELECT 1 FROM class_slots WHERE offering_id=%s AND status='active' LIMIT 1", (offering_id,)).fetchone():
+                # A timetable exists: attendance belongs to scheduled classes. Only earlier, unlinked lessons stay correctable.
+                old = c.execute('SELECT class_session_id FROM attendance_sessions WHERE offering_id=%s AND lesson_date=%s AND lesson_no=%s',
+                                (offering_id, d, lesson_no)).fetchone()
+                if not old or old['class_session_id'] is not None:
+                    raise FormError(409, 'This course has a timetable. Record or correct attendance from the scheduled class '
+                                    '(Schedule → the class).', back)
             if len(topic) > 200:
                 raise FormError(400, 'Topic must be at most 200 characters.', back)
             if not student_id or len(student_id) != len(status):

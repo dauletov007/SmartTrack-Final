@@ -144,7 +144,15 @@
 </section>
 
 {% elif tab=='attendance' %}
-{% set can_mark = user.role=='teacher' and readonly_reason is none %}
+{% set can_mark = user.role=='teacher' and readonly_reason is none and not att.has_timetable %}
+{% if att.has_timetable %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">Scheduled classes <span class="count">{{att.classes|length}}</span></h2>
+  <span class="small muted">{{ 'Open a class to record attendance.' if user.role=='teacher' else 'Attendance is recorded by the assigned teacher.' }}</span></div>
+  {% if att.classes %}<div class="table-wrap"><table class="table fit"><thead><tr><th>Date</th><th>Time</th><th>Room</th><th>Status</th><th class="num">Marked</th><th class="num"><span class="sr-only">Open</span></th></tr></thead><tbody>
+  {% for x in att.classes|reverse %}<tr class="{{'muted' if x.status=='cancelled'}}"><td class="nowrap">{{x.session_date.strftime('%a %d %b %Y')}}</td><td>{{x.start_time.strftime('%H:%M')}}–{{x.end_time.strftime('%H:%M')}}</td><td>{{x.room}}</td>
+    <td>{% if x.status=='cancelled' %}{{ ui.status('rejected','Cancelled') }}{% elif x.session_date > att.today %}{{ ui.status('draft','Upcoming') }}{% else %}{{ ui.status('approved','Held') }}{% endif %}</td>
+    <td class="num">{{x.marked}} / {{students|length}}</td><td class="num"><a class="btn ghost sm" href="/academic/session/{{x.id}}">{{ 'Attendance' if user.role=='teacher' else 'View' }}</a></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty('No dated classes yet', '', 'calendar') }}{% endif %}</section>
+{% if att.sessions %}<div class="banner info">{{ ui.icon('info') }}<span>Lessons below were recorded before the timetable was set; they stay as recorded.</span></div>{% endif %}{% endif %}
 <div class="grid main-side">
 <section class="card" id="attendance-sheet">
   <form class="toolbar" method="get" action="{{base}}"><input type="hidden" name="tab" value="attendance">

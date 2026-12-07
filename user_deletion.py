@@ -56,6 +56,9 @@ POLICY = {
     ('course_enrollments', 'student_id'): 'owned',
     ('course_enrollments', 'created_by'): 'detach',
     ('course_enrollments', 'ended_by'): 'detach',
+    ('class_slots', 'created_by'): 'detach',
+    ('class_slots', 'updated_by'): 'detach',
+    ('class_sessions', 'updated_by'): 'detach',
 }
 
 # Human-readable labels for the confirmation summary.

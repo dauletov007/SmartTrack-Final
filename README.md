@@ -406,3 +406,13 @@ To turn the assistant off again in this terminal:
 ```powershell
 Remove-Item Env:OPENAI_API_KEY
 ```
+
+## Stage 2: timetable, scheduled classes and attendance entry
+
+- **Timetable (admin):** Schedule → a course. Weekly slots (weekday, time, room, type, week range, all/odd/even weeks) generate dated classes for every teaching week. Saving the same slot twice never duplicates classes; editing a slot updates its classes in place.
+- **Conflicts:** teacher, room and shared-student clashes are checked on dated classes (including individual enrollments and withdrawal back to the home-group section, teacher replacement and restoring a cancelled class). A refused change lists the overlapping classes.
+- **Cancel / reschedule:** a moved class keeps its attendance sheet. Classes with attendance, or moved by an admin, are left as recorded when the weekly slot changes.
+- **Schedules:** Today (first) and Week on the student and teacher dashboards, plus `Schedule` with week navigation.
+- **Attendance:** taken from the scheduled class by the assigned teacher only. Students stay unmarked until saved, future classes cannot be marked, corrections are kept in the revision history. Courses with a timetable no longer accept date-based attendance (older lessons stay readable and correctable).
+- Migration `007_schedule_sessions.sql` is additive and idempotent (`python app.py init-db`).
+- Absence percentages and Retake are Stage 3.

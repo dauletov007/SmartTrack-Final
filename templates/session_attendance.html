@@ -1,0 +1,33 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
+{% set nav_active = 'schedule' if user.role=='admin' else 'schedule' %}{% set page_title = 'Attendance' %}{% set o = offering %}
+{% block crumbs %}<a href="{{ '/academic/my-schedule?week=' ~ week if user.role=='teacher' else '/academic/schedule/' ~ o.id }}">Schedule</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{day_label}}</span>{% endblock %}
+{% block page %}
+<div class="page-head"><div><h1 class="page-title">{{o.subject_name}}</h1>
+  <div class="page-meta"><span class="chip">{{ ui.icon('calendar') }}{{day_label}} · {{cs.start_time.strftime('%H:%M')}}–{{cs.end_time.strftime('%H:%M')}}</span>
+    <span class="chip">Room <strong>{{cs.room}}</strong></span><span class="chip">{{type_label}}</span>
+    <span class="chip">{{ ui.icon('users') }}Group <strong>{{o.group_code_snapshot}}</strong></span>
+    {% if cs.status=='cancelled' %}{{ ui.status('rejected','Cancelled') }}{% elif cs.moved %}{{ ui.status('pending','Moved') }}{% endif %}</div></div></div>
+{% if block %}<div class="banner">{{ ui.icon('lock') }}<span>{{block}}</span></div>{% elif user.role=='admin' %}<div class="banner info">{{ ui.icon('info') }}<span>Attendance is recorded by the assigned teacher.</span></div>{% endif %}
+<section class="card mb-18">
+  {% if roster or former %}
+  <form method="post" action="/academic/session/{{cs.id}}/attendance" id="session-attendance-form">{{ ui.csrf_input() }}
+    <div class="table-wrap"><table class="table fit"><thead><tr><th>Student</th><th>Status</th><th class="hide-sm">Last change</th></tr></thead><tbody>
+    {% for s in roster %}{% set r = records.get(s.id) %}
+      <tr><td class="strong">{{s.full_name}}{% if s.home_group and s.home_group != o.group_code_snapshot %}<span class="sub">group {{s.home_group}}</span>{% endif %}</td>
+      <td>{% if can_edit %}<div class="att-choice" role="radiogroup" aria-label="Attendance for {{s.full_name}}">
+        {% for v,l,c in [('present','Present','p'),('absent','Absent','a'),('excused','Excused','e')] %}<label><input type="radio" name="status-{{s.id}}" value="{{v}}" {{'checked' if r and r.status==v}}><span class="{{c}}">{{l}}</span></label>{% endfor %}</div>
+        {% if not r %}<span class="sub">not marked</span>{% endif %}
+        {% elif r %}{{ pf.att_badge(r.status) }}{% else %}<span class="badge plain muted">Not marked</span>{% endif %}</td>
+      <td class="small muted hide-sm">{% if r %}{{r.updated_at|dt}}{% if r.changes %} · corrected {{r.changes}}×{% endif %}{% endif %}</td></tr>{% endfor %}
+    {% for f in former %}<tr class="muted"><td>{{f.full_name}}<span class="sub">no longer on this roster · kept as recorded</span></td><td>{{ pf.att_badge(f.status) }}</td><td class="hide-sm"></td></tr>{% endfor %}
+    </tbody></table></div>
+    {% if can_edit %}<div class="card-foot"><span>Students left unmarked stay unmarked. Saving again corrects marks; every correction is kept below.</span><button class="btn primary" type="submit">{{ ui.icon('check') }}Save attendance</button></div>{% endif %}
+  </form>
+  {% else %}{{ ui.empty('No students on the roster', 'Students appear when they are in group ' ~ o.group_code_snapshot ~ ' or enrolled individually.', 'users') }}{% endif %}
+</section>
+<section class="card">
+  <div class="card-head"><h2 class="card-title">Corrections <span class="count">{{history|length}}</span></h2></div>
+  {% if history %}<ul class="list">{% for h in history %}<li><span class="dot-icon">{{ ui.icon('history') }}</span><div class="grow"><div class="title">{{h.student_name}}: {{h.old_status|capitalize}} → {{h.new_status|capitalize}}</div><div class="desc">{{h.editor_name or '—'}}</div></div><span class="meta">{{h.edited_at|dt}}</span></li>{% endfor %}</ul>
+  {% else %}{{ ui.empty('No corrections', 'Changes to a saved mark are listed here.', 'history') }}{% endif %}
+</section>
+{% endblock %}

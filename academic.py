@@ -242,8 +242,54 @@ MIGRATION_V6 = [
 ]
 
 
+# Version 7 (stage 2: schedule). Additive only. class_slots are weekly patterns of one course offering; class_sessions
+# are the dated classes generated from them (week_no counts teaching weeks from the semester start). A session can be
+# cancelled or moved without losing its identity, so attendance recorded for it stays attached:
+# attendance_sessions.class_session_id links the attendance sheet to the scheduled class. Attendance recorded before
+# scheduling existed has no link and stays exactly as it was.
+MIGRATION_V7 = [
+"""CREATE TABLE IF NOT EXISTS class_slots (
+ id BIGSERIAL PRIMARY KEY,
+ offering_id BIGINT NOT NULL REFERENCES course_offerings(id),
+ weekday SMALLINT NOT NULL CHECK (weekday BETWEEN 0 AND 6),
+ start_time TIME NOT NULL, end_time TIME NOT NULL,
+ room TEXT NOT NULL,
+ class_type TEXT NOT NULL CHECK (class_type IN ('lecture','practice','lab','seminar')),
+ week_from SMALLINT NOT NULL, week_to SMALLINT NOT NULL,
+ week_pattern TEXT NOT NULL DEFAULT 'all' CHECK (week_pattern IN ('all','odd','even')),
+ status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','removed')),
+ created_by BIGINT REFERENCES users(id), created_at BIGINT NOT NULL,
+ updated_by BIGINT REFERENCES users(id), updated_at BIGINT NOT NULL,
+ CHECK (end_time > start_time), CHECK (week_from >= 1 AND week_to >= week_from AND week_to <= 30))""",
+"""CREATE UNIQUE INDEX IF NOT EXISTS one_active_slot
+ ON class_slots(offering_id, weekday, start_time, week_from, week_to, week_pattern) WHERE status='active'""",
+"CREATE INDEX IF NOT EXISTS idx_class_slots_offering ON class_slots(offering_id)",
+"""CREATE TABLE IF NOT EXISTS class_sessions (
+ id BIGSERIAL PRIMARY KEY,
+ offering_id BIGINT NOT NULL REFERENCES course_offerings(id),
+ slot_id BIGINT REFERENCES class_slots(id),
+ week_no SMALLINT,
+ session_date DATE NOT NULL, start_time TIME NOT NULL, end_time TIME NOT NULL,
+ room TEXT NOT NULL,
+ class_type TEXT NOT NULL CHECK (class_type IN ('lecture','practice','lab','seminar')),
+ status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled','cancelled')),
+ cancel_reason TEXT NOT NULL DEFAULT '',
+ moved BOOLEAN NOT NULL DEFAULT FALSE,
+ original_date DATE, original_start TIME, original_end TIME,
+ created_at BIGINT NOT NULL, updated_by BIGINT REFERENCES users(id), updated_at BIGINT NOT NULL,
+ CHECK (end_time > start_time))""",
+# One dated session per slot and teaching week: regenerating the timetable can never duplicate a session.
+"CREATE UNIQUE INDEX IF NOT EXISTS one_session_per_slot_week ON class_sessions(slot_id, week_no) WHERE slot_id IS NOT NULL",
+"CREATE INDEX IF NOT EXISTS idx_class_sessions_offering ON class_sessions(offering_id, session_date)",
+"CREATE INDEX IF NOT EXISTS idx_class_sessions_date ON class_sessions(session_date)",
+"ALTER TABLE attendance_sessions ADD COLUMN IF NOT EXISTS class_session_id BIGINT REFERENCES class_sessions(id)",
+"CREATE UNIQUE INDEX IF NOT EXISTS one_attendance_per_class_session ON attendance_sessions(class_session_id) WHERE class_session_id IS NOT NULL",
+]
+
+
 def migrate(c):
-    for statement in MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5 + MIGRATION_V6:
+    for statement in (MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5 + MIGRATION_V6
+                      + MIGRATION_V7):
         c.execute(statement)
 
 
@@ -608,10 +654,14 @@ def overview_data(c, u, semester=0):
                                          {'tid': u['id']}).fetchone()['n']
         out['incomplete_total'] = sum(1 for r in active if not structure_complete(r))
         out['grades_total'] = sum(r['grade_count'] for r in rows)
+        import schedule as sch
+        out['schedule'] = sch.schedule_for(c, u)
         out['activity'] = c.execute('''SELECT a.action,a.details,a.created_at FROM audit a
             WHERE a.actor_id=%s AND (a.action LIKE 'grade.%%' OR a.action LIKE 'assessment.%%')
             ORDER BY a.id DESC LIMIT 8''', (u['id'],)).fetchall()
     elif u['role'] == 'student':
+        import schedule as sch
+        out['schedule'] = sch.schedule_for(c, u)
         out['group'] = current_group_row(c, u['id'])
         out['courses'] = student_courses(c, u['id'])
         out['grades'] = sorted(student_grades(c, u['id']), key=lambda g: g['updated_at'] or 0, reverse=True)
@@ -975,6 +1025,10 @@ def install(app, db, view, require, guard, now, audit, go):
                 raise FormError(400, 'Choose an approved teacher.', back)
             if o['teacher_id'] == teacher_id:
                 raise FormError(409, '%s already teaches this course.' % teacher['full_name'], back)
+            import schedule as sch
+            clash = sch.teacher_conflicts(c, offering_id, teacher_id)
+            if clash:
+                raise FormError(409, '%s cannot take over this course: %s' % (teacher['full_name'], sch.describe_conflicts(clash)), back)
             c.execute('UPDATE course_offerings SET teacher_id=%s WHERE id=%s', (teacher_id, offering_id))
             c.execute('''INSERT INTO teacher_assignments_history(offering_id,old_teacher_id,new_teacher_id,changed_by,changed_at,reason)
                 VALUES(%s,%s,%s,%s,%s,%s)''', (offering_id, o['teacher_id'], teacher_id, u['id'], now(), reason.strip()[:300]))
@@ -998,7 +1052,11 @@ def install(app, db, view, require, guard, now, audit, go):
                 WHERE o.teacher_id=%s AND o.status='active' AND s.status<>'closed' FOR UPDATE OF o''', (from_teacher_id,)).fetchall()
             if not rows:
                 raise FormError(409, 'That teacher has no active courses to reassign.', back)
+            import schedule as sch
             for r in rows:
+                clash = sch.teacher_conflicts(c, r['id'], to_teacher_id)
+                if clash:
+                    raise FormError(409, '%s cannot take over all courses: %s' % (teacher['full_name'], sch.describe_conflicts(clash)), back)
                 c.execute('UPDATE course_offerings SET teacher_id=%s WHERE id=%s', (to_teacher_id, r['id']))
                 c.execute('''INSERT INTO teacher_assignments_history(offering_id,old_teacher_id,new_teacher_id,changed_by,changed_at,reason)
                     VALUES(%s,%s,%s,%s,%s,'bulk replacement')''', (r['id'], from_teacher_id, to_teacher_id, u['id'], now()))
@@ -1050,6 +1108,10 @@ def install(app, db, view, require, guard, now, audit, go):
         if perf.on_roster(c, offering_id, student_id):
             return 'unchanged', '%s is already on the roster of %s through group %s.' % (
                 st['full_name'], course, o['group_code_snapshot'])
+        import schedule as sch
+        clash = sch.student_conflicts(c, student_id, offering_id)
+        if clash:
+            raise FormError(409, '%s cannot be enrolled in %s: %s' % (st['full_name'], course, sch.describe_conflicts(clash)), back)
         try:
             with c.connection.transaction():  # savepoint: a concurrent duplicate is reported, not raised as a 500
                 row = c.execute('''INSERT INTO course_enrollments(offering_id,student_id,subject_id,semester_id,source,note,
@@ -1094,6 +1156,11 @@ def install(app, db, view, require, guard, now, audit, go):
             o = load_offering(c, e['offering_id'])
             if o['semester_status'] == 'closed':
                 raise FormError(409, 'The semester is closed. Enrollments are kept as recorded.', back)
+            import schedule as sch
+            clash = sch.withdraw_conflicts(c, e['student_id'], o)
+            if clash:
+                raise FormError(409, '%s cannot return to the section of their own group: %s' % (
+                    e['full_name'], sch.describe_conflicts(clash)), back)
             c.execute("UPDATE course_enrollments SET status='withdrawn',ended_at=%s,ended_by=%s WHERE id=%s",
                       (now(), u['id'], enrollment_id))
             do_audit(c, u, 'enrollment.withdrawn', enrollment_id, '%s from %s · %s' % (e['full_name'], e['code'],
@@ -1192,10 +1259,20 @@ def install(app, db, view, require, guard, now, audit, go):
                 c.execute('''UPDATE semesters SET label=%s,start_date=%s,end_date=%s,term=%s,teaching_weeks=%s,
                     exam_start=%s,exam_end=%s WHERE id=%s''', (label, cal['start'], cal['end'], cal['term'], cal['weeks'],
                                                              cal['exam_start'], cal['exam_end'], semester_id))
+                import schedule as sch
+                has_classes = c.execute('''SELECT 1 FROM class_sessions cs JOIN course_offerings o ON o.id=cs.offering_id
+                    WHERE o.semester_id=%s LIMIT 1''', (semester_id,)).fetchone()
+                moved = None
+                if has_classes:
+                    if not cal['weeks']:
+                        raise FormError(409, 'Classes are scheduled in this semester, so the number of teaching weeks is needed.', back)
+                    moved = sch.resync_semester(c, semester_id, u['id'], now())
                 do_audit(c, u, 'semester.updated', semester_id, '%s: %s' % (label, calendar_text(cal)))
         except UniqueViolation:
             raise FormError(409, 'Semester "%s" already exists.' % label, back)
-        notice(req, 'Semester %s saved: %s.' % (label, calendar_text(cal)))
+        notice(req, 'Semester %s saved: %s.%s' % (label, calendar_text(cal), (
+            ' Scheduled classes were realigned (%d updated, %d removed, %d with attendance kept).' % (
+                moved['updated'] + moved['created'], moved['removed'], moved['kept'])) if moved else ''))
         return go(back)
 
     @app.post('/academic/semester/status')
@@ -1563,7 +1640,12 @@ def install(app, db, view, require, guard, now, audit, go):
                 listed = {s['id'] for s in students}
                 former_att = [dict(student_id=r['student_id'], full_name=r['full_name'], status=r['status'])
                               for r in records.values() if r['student_id'] not in listed]
+                classes = c.execute('''SELECT cs.*, (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions x ON x.id=r.session_id
+                    WHERE x.class_session_id=cs.id) marked FROM class_sessions cs WHERE cs.offering_id=%s
+                    ORDER BY cs.session_date, cs.start_time''', (offering_id,)).fetchall()
                 att = {'sessions': perf.attendance_sessions(c, offering_id), 'date': chosen, 'lesson': lesson,
+                       'classes': classes, 'has_timetable': bool(classes) or bool(c.execute(
+                           "SELECT 1 FROM class_slots WHERE offering_id=%s AND status='active' LIMIT 1", (offering_id,)).fetchone()),
                        'session': session, 'records': records, 'former': former_att, 'today': today,
                        'max_date': min(today, o['end_date']), 'min_date': o['start_date']}
         maxima = {a['id']: a['max_score'] for a in assessments}

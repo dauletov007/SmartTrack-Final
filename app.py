@@ -639,6 +639,8 @@ from academic import install as install_academic
 install_academic(app,db,view,require,guard,now,audit,go)
 from insights import install_insights, dashboard_charts
 install_insights(app,db,view,require,guard,now,audit,go)
+from schedule import install_schedule
+install_schedule(app,db,view,require,guard,now,audit,go)
 tpl.env.globals['dashboard_charts']=dashboard_charts
 
 def check_schema():
@@ -651,7 +653,8 @@ def check_schema():
                c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='assessments' AND column_name='weight'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='student_coach_requests'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='course_enrollments'").fetchone() and \
-               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='subjects' AND column_name='contact_hours'").fetchone()
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='subjects' AND column_name='contact_hours'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='class_sessions'").fetchone()
         if not ok:
             logger.error('SmartTrack database schema is out of date. Back up the database, then run: /usr/bin/python3 app.py init-db')
             print('\n*** SmartTrack: database schema is out of date. Back up, then run: /usr/bin/python3 app.py init-db ***\n',flush=True)
