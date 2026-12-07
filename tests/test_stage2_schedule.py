@@ -422,16 +422,15 @@ def test_dashboards_show_today_first_then_the_week(clean):
             assert text in page, (email, text)
         for text in mustnot:
             assert text not in page, (email, text)
-    # Weekly page with navigation; tomorrow's lab is on Ada's week (when it is in the same ISO week).
+    # Semester timetable page: today first, then each recurring class once (no week navigation).
     ada = Session('ada@test.io')
     page = ada.get('/academic/my-schedule').text
-    assert 'Today' in page and 'Mathematics' in page
-    nxt = ada.get('/academic/my-schedule?week=%s' % (sch.monday_of(TODAY) + timedelta(days=7)).isoformat()).text
-    assert 'Mathematics' in nxt and 'Previous' in nxt
-    assert 'No classes' in Session('ola@test.io').get('/academic/my-schedule?week=2020-01-06').text
-    # Parents and admins have no personal timetable page.
-    for who in ('pat@test.io', 'admin@test.io'):
-        assert Session(who).get('/academic/my-schedule').status_code == 403
+    assert 'Today' in page and 'Mathematics' in page and 'Physics' in page and 'Previous' not in page
+    # Each parent sees only the linked child's classes; the admin is sent to the admin schedule.
+    sam = Session('sam@test.io').get('/academic/my-schedule').text
+    assert 'C-3' in sam and 'A-101' not in sam
+    r = Session('admin@test.io').client.get('/academic/my-schedule', follow_redirects=False)
+    assert r.status_code == 303 and r.headers['location'] == '/academic/schedule'
     # Cancelled and moved classes are labelled for everyone.
     today_class = q1('SELECT id FROM class_sessions WHERE offering_id=%s AND session_date=%s', (w.math1, TODAY))['id']
     ok(w.admin.submit('/academic/schedule/session/status', {'session_id': today_class, 'action': 'cancel', 'reason': 'holiday'},
@@ -446,10 +445,9 @@ def test_schedule_follows_individual_enrollment(clean):
     ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))
     ok(w.slot(w.math2, 1, '14:00', '15:30', 'C-3'))
     ok(w.enroll(w.ada, w.math2))
-    week = sch.monday_of(TODAY).isoformat()
-    ada = Session('ada@test.io').get('/academic/my-schedule?week=%s' % week).text
+    ada = Session('ada@test.io').get('/academic/my-schedule').text
     assert 'C-3' in ada and 'A-101' not in ada
-    assert 'A-101' in Session('ben@test.io').get('/academic/my-schedule?week=%s' % week).text
+    assert 'A-101' in Session('ben@test.io').get('/academic/my-schedule').text
     s = w.past_session(w.math2)
     page = Session('nora@test.io').get('/academic/session/%d' % s['id']).text
     assert 'Ada Student' in page and 'Cy Student' in page and 'group IS-2401' in page
@@ -457,7 +455,7 @@ def test_schedule_follows_individual_enrollment(clean):
     # Withdrawing returns the student's classes to the home section.
     ok(w.admin.submit('/academic/enrollment/withdraw', {'enrollment_id': ids('course_enrollments')[0]},
                       referer='/academic/offering/%d?tab=students' % w.math2))
-    assert 'A-101' in Session('ada@test.io').get('/academic/my-schedule?week=%s' % week).text
+    assert 'A-101' in Session('ada@test.io').get('/academic/my-schedule').text
 
 
 def test_semester_date_change_realigns_classes_without_duplicates(clean):
@@ -518,9 +516,7 @@ def test_correction_keeps_history_and_students_and_parents_see_the_same_marks(cl
     assert {r['action'] for r in q('SELECT action FROM audit')} >= {'attendance.saved', 'attendance.edited'}
     page = Session('tom@test.io').get('/academic/session/%d' % s['id']).text
     assert 'Ada Student: Absent → Present' in page and 'Tom Teacher' in page
-    # The student's schedule shows her own mark; her attendance page and the linked parent's page show the same record.
-    week = sch.monday_of(s['session_date']).isoformat()
-    assert 'Present' in Session('ada@test.io').get('/academic/my-schedule?week=%s' % week).text
+    # Her attendance page and the linked parent's page show the same record.
     ada_att = Session('ada@test.io').get('/academic/my-attendance').text
     parent_att = Session('pat@test.io').get('/academic/parent/%d?tab=attendance' % w.ada).text
     for page in (ada_att, parent_att):

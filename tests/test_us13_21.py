@@ -455,7 +455,7 @@ def test_parent_sidebar_has_no_separate_attendance_item_but_tab_works():
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
     nav = page.split('class="sb-nav"')[1].split('</nav>')[0]
     labels = re.findall(r'<span>([^<]+)</span>', nav)
-    assert labels == ['Overview', 'Child Performance', 'Profile']
+    assert labels == ['Overview', 'Child Performance', 'Schedule', 'Profile']
     assert 'tab=attendance' not in nav
     assert re.search(r'sb-link active" href="[^"]*\?tab=courses"', nav)          # Child Performance stays highlighted
     # The Attendance tab, its percentages, history and US18 warnings are unchanged.

@@ -39,6 +39,7 @@
   {%- set items = [
     ('overview','Overview','/dashboard','home', 0),
     ('child','Child Performance', child_url ~ '?tab=courses','heart', 0),
+    ('schedule','Schedule','/academic/my-schedule','clock', 0),
     ('profile','Profile','/profile','settings', 0)] -%}
 {%- else -%}{%- set items = [] -%}{%- endif -%}
 <a class="skip" href="#main">Skip to content</a>

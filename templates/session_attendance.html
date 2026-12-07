@@ -1,6 +1,6 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
 {% set nav_active = 'schedule' if user.role=='admin' else 'schedule' %}{% set page_title = 'Attendance' %}{% set o = offering %}
-{% block crumbs %}<a href="{{ '/academic/my-schedule?week=' ~ week if user.role=='teacher' else '/academic/schedule/' ~ o.id }}">Schedule</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{day_label}}</span>{% endblock %}
+{% block crumbs %}<a href="{{ '/academic/my-schedule?semester=' ~ offering.semester_id if user.role=='teacher' else '/academic/schedule/' ~ offering.id }}">Schedule</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{day_label}}</span>{% endblock %}
 {% block page %}
 <div class="page-head"><div><h1 class="page-title">{{o.subject_name}}</h1>
   <div class="page-meta"><span class="chip">{{ ui.icon('calendar') }}{{day_label}} · {{cs.start_time.strftime('%H:%M')}}–{{cs.end_time.strftime('%H:%M')}}</span>

@@ -412,6 +412,72 @@ def schedule_for(c, u, week=None, today=None):
             'prev': start - timedelta(days=7), 'next': start + timedelta(days=7), 'is_current_week': start == monday_of(today)}
 
 
+# ---------------------------------------------------------------------------
+# Semester timetable (Schedule page): each recurring class once, grouped by weekday
+# ---------------------------------------------------------------------------
+def _scope(u, student_id=None):
+    """SQL condition and params limiting offerings to what the viewer may see."""
+    if u['role'] == 'admin':
+        return 'TRUE', {}
+    if u['role'] == 'teacher':
+        return 'o.teacher_id=%(uid)s', {'uid': u['id']}
+    sid = student_id if u['role'] == 'parent' else u['id']
+    return 'sub.archived_at IS NULL AND ' + perf.enrolled_sql('%(uid)s'), {'uid': sid}
+
+
+def timetable_semesters(c, u, student_id=None):
+    """Semesters in which the viewer has scheduled courses (not drafts), newest first; admins see every semester."""
+    if u['role'] == 'admin':
+        return c.execute("SELECT * FROM semesters ORDER BY (status='closed'), start_date DESC, id DESC").fetchall()
+    where, params = _scope(u, student_id)
+    return c.execute('SELECT DISTINCT s.* FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id '
+                     "JOIN semesters s ON s.id=o.semester_id WHERE o.status='active' AND s.status<>'draft' AND " + where +
+                     ' ORDER BY s.start_date DESC, s.id DESC', params).fetchall()
+
+
+def semester_timetable(c, u, semester_id, student_id=None, today=None):
+    """Regular weekly classes of one semester (one row per active weekly slot), the date-specific changes (cancelled or
+    moved classes, with their actual dates) and, for teachers, every dated class of each slot for attendance."""
+    today = today or date.today()
+    where, params = _scope(u, student_id)
+    params = dict(params, sem=semester_id)
+    slots = c.execute('''SELECT sl.id, sl.offering_id, sl.weekday, sl.start_time, sl.end_time, sl.room, sl.class_type,
+            sl.week_from, sl.week_to, sl.week_pattern, sub.code, sub.name subject_name, o.group_code_snapshot,
+            t.full_name teacher_name
+        FROM class_slots sl JOIN course_offerings o ON o.id=sl.offering_id JOIN subjects sub ON sub.id=o.subject_id
+        LEFT JOIN users t ON t.id=o.teacher_id
+        WHERE sl.status='active' AND o.status='active' AND o.semester_id=%(sem)s AND ''' + where +
+                      ' ORDER BY sl.weekday, sl.start_time, sub.code, o.group_code_snapshot', params).fetchall()
+    marked = (''', (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions x ON x.id=r.session_id
+              WHERE x.class_session_id=cs.id) marked, ''' + perf.roster_count_sql() + ' roster, NULL my_status') if u['role'] == 'teacher' \
+        else ', 0 marked, 0 roster, NULL my_status' if u['role'] == 'admin' \
+        else (''', 0 marked, 0 roster, (SELECT r.status FROM attendance_records r JOIN attendance_sessions x ON x.id=r.session_id
+              WHERE x.class_session_id=cs.id AND r.student_id=%(uid)s) my_status''')
+    sessions = c.execute('SELECT ' + SESSION_COLS + ''', cs.cancel_reason, cs.original_date, cs.original_start, cs.original_end'''
+                         + marked + SESSION_FROM + ''' WHERE o.semester_id=%(sem)s AND o.status='active' AND ''' + where +
+                         ' ORDER BY cs.session_date, cs.start_time, sub.code', params).fetchall()
+    sessions = [dict(x, future=x['session_date'] > today, is_today=x['session_date'] == today) for x in sessions]
+    changes = [x for x in sessions if x['status'] == 'cancelled' or x['original_date'] is not None]
+    by_slot = {}
+    for x in sessions:
+        by_slot.setdefault(x['slot_id'], []).append(x)
+    active = {sl['id'] for sl in slots}
+    days = []
+    for i, name in enumerate(WEEKDAYS):
+        items = [dict(sl, dated=by_slot.get(sl['id'], []) if u['role'] == 'teacher' else [])
+                 for sl in slots if sl['weekday'] == i]
+        if items:
+            days.append({'weekday': i, 'name': name, 'items': items})
+    other = [x for x in sessions if x['slot_id'] not in active] if u['role'] == 'teacher' else []
+    return {'days': days, 'changes': changes, 'other': other, 'slots': len(slots), 'today': today,
+            'today_items': [x for x in sessions if x['is_today']]}
+
+
+def weeks_text(sl, ru=False):
+    pattern = {'all': '', 'odd': ' (нечётные)' if ru else ' (odd)', 'even': ' (чётные)' if ru else ' (even)'}[sl['week_pattern']]
+    return '%s %d–%d%s' % ('Недели' if ru else 'Weeks', sl['week_from'], sl['week_to'], pattern)
+
+
 def entry_block(o, cs, today=None):
     """Why attendance cannot be recorded or corrected for this class right now, or None."""
     today = today or date.today()
@@ -447,7 +513,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
     # ------------------------------------------------------------ admin: overview
     @app.get('/academic/schedule')
     def schedule_overview(req: Request, semester: int = 0):
-        require(req, 'admin')
+        u = require(req, 'admin')
         with db() as c:
             semesters = c.execute('SELECT * FROM semesters ORDER BY (status=\'closed\'), start_date DESC, id DESC').fetchall()
             chosen = next((s for s in semesters if s['id'] == semester), None) or next((s for s in semesters if s['is_current']), None) \
@@ -462,7 +528,9 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                        WHERE cs.offering_id=o.id AND cs.status='scheduled') minutes
                     FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id LEFT JOIN users t ON t.id=o.teacher_id
                     WHERE o.semester_id=%s AND o.status='active' ORDER BY sub.code, o.group_code_snapshot''', (chosen['id'],)).fetchall()
-        return view(req, 'schedule_overview', heading='Schedule', semesters=semesters, sem=chosen, rows=rows)
+            table = semester_timetable(c, u, chosen['id']) if chosen else None
+        return view(req, 'schedule_overview', heading='Schedule', semesters=semesters, sem=chosen, rows=rows, table=table,
+                    class_types=CLASS_TYPES, weeks_text=weeks_text)
 
     # ------------------------------------------------------------ admin: editor
     @app.get('/academic/schedule/{offering_id}')
@@ -711,17 +779,25 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
 
     # --------------------------------------------------- teacher / student: schedule
     @app.get('/academic/my-schedule')
-    def my_schedule(req: Request, week: str = ''):
+    def my_schedule(req: Request, semester: int = 0, child: int = 0):
         u = require(req)
-        if u['role'] not in ('teacher', 'student'):
-            raise HTTPException(403, 'Not permitted')
-        try:
-            day = date.fromisoformat(week) if week else None
-        except ValueError:
-            day = None
+        if u['role'] == 'admin':
+            return go('/academic/schedule' + ('?semester=%d' % semester if semester else ''))
+        kids, student = [], None
         with db() as c:
-            sched = schedule_for(c, u, day)
-        return view(req, 'my_schedule', heading='Schedule', sched=sched)
+            if u['role'] == 'parent':
+                kids = c.execute('''SELECT s.id, s.full_name FROM parent_links l JOIN users s ON s.id=l.student_id
+                    WHERE l.parent_id=%s AND s.role='student' ORDER BY s.full_name, s.id''', (u['id'],)).fetchall()
+                if not kids:
+                    return view(req, 'message', heading='No linked child',
+                                message='Ask your student to create an invitation code in SmartTrack. Their schedule appears here.',
+                                next_url='/dashboard')
+                student = next((k for k in kids if k['id'] == child), kids[0])
+            semesters = timetable_semesters(c, u, student['id'] if student else None)
+            sem = perf.pick_semester(c, semesters, semester)
+            table = semester_timetable(c, u, sem['id'], student['id'] if student else None) if sem else None
+        return view(req, 'my_schedule', heading='Schedule', semesters=semesters, sem=sem, table=table, kids=kids,
+                    student=student, class_types=CLASS_TYPES, weeks_text=weeks_text)
 
     # ------------------------------------------------- teacher: attendance of a class
     def session_context(c, cs):
