@@ -14,7 +14,7 @@ import app
 
 ROOT = Path(__file__).resolve().parents[1]
 BANNED = re.compile('|'.join([r'\b' + 's' + 'du' + r'\b', 's' + 'du' + r'[._-]', 'sul' + 'eyman', 'süle' + 'yman', 'dem' + 'irel',
-                              'сул' + 'ейман', 'дем' + 'ирел', r'\b' + 'с' + 'ду' + r'\b', r'\.edu\b']), re.I)
+                              'сул' + 'ейман', 'дем' + 'ирел', r'\b' + 'с' + 'ду' + r'\b', r'\.' + 'ed' + 'u' + r'\b']), re.I)
 SKIP = {'get-pip.py'}                       # third-party installer, not SmartTrack content
 
 
