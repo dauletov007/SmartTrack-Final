@@ -4,11 +4,28 @@ Bilingual (EN/RU) student information system for **Admin, Teacher, Student and P
 US1–9 cover accounts, verification, profiles and parent linking. US10–12 add course management,
 weighted assessments (Pre-Final 60 % + Final Exam 40 %), grade entry and audited grade editing.
 
+## User story guides
+
+Each guide gives, for every story, the purpose, role, implemented behavior, click-by-click demo steps and links to the tests or QA evidence.
+Steps were checked against the running app; anything not checked is labelled **Not performed** in the guide.
+
+| Stories | Guide | Titles |
+|---|---|---|
+| US01–US03 | [docs/user-stories/US01-03.md](docs/user-stories/US01-03.md) | Learn about the platform · Create an account · Log in |
+| US04–US06 | [docs/user-stories/US04-06.md](docs/user-stories/US04-06.md) | Choose user role · Student profile · Teacher profile |
+| US07–US09 | [docs/user-stories/US07-09.md](docs/user-stories/US07-09.md) | Link parent to student · Edit profile · Role-based access control |
+| US10–US12 | [docs/user-stories/US10-12.md](docs/user-stories/US10-12.md) | Course management · Enter grades · Edit grades |
+| US13–US15 | [docs/user-stories/US13-15.md](docs/user-stories/US13-15.md) | Record attendance · View grades · View attendance |
+| US16–US18 | [docs/user-stories/US16-18.md](docs/user-stories/US16-18.md) | Performance dashboard · Low performance alert · Attendance alert |
+| US19–US21 | [docs/user-stories/US19-21.md](docs/user-stories/US19-21.md) | View child's performance · Performance report · Compare class performance |
+
+Superseded reports (earlier change logs, QA reports and the UI redesign note) are kept in [`docs/archive/`](docs/archive/). The technical handoff is [`SMARTTRACK_HANDOFF.md`](SMARTTRACK_HANDOFF.md).
+
 > **Final refinement (latest):** assessment approval is retired, grading is weighted (Pre-Final 60 % / Final Exam 40 %,
 > Pass ≥ 50 %), teachers and admins can permanently delete assessments, admins can permanently delete users, and the
 > teacher sidebar is reduced to Overview · My Courses · Reports · Class Comparison · Profile. Read
-> **`SMARTTRACK_FINAL_REFINEMENT.md`** (what changed, how to upgrade the database) and
-> **`FINAL_REFINEMENT_QA_REPORT.md`** (test results). After updating the files, back up and run `init-db` once.
+> **[`docs/archive/SMARTTRACK_FINAL_REFINEMENT.md`](docs/archive/SMARTTRACK_FINAL_REFINEMENT.md)** (what changed, how to upgrade the database) and
+> **[`docs/archive/FINAL_REFINEMENT_QA_REPORT.md`](docs/archive/FINAL_REFINEMENT_QA_REPORT.md)** (test results). After updating the files, back up and run `init-db` once.
 
 > **Security notice — OpenAI key.** Commit `ce53efd` published an OpenAI API key in `.env.example`. The file now
 > contains an empty `OPENAI_API_KEY=` again, but the key remains in the public Git history. The account owner must
@@ -77,7 +94,7 @@ pg_restore -h localhost -U smarttrack_user -d smarttrack_db --clean --if-exists 
 | `course_offerings` | `status` (`active`/`archived`), `archived_at` | Archive a course instead of deleting it |
 | `teacher_assignments_history` | `reason` | Why a teacher was replaced |
 | `assessments` | `status`, `scale`, `reviewed_by`, `reviewed_at`, `review_note`, `updated_at` | Former approval workflow (V2). Since V4 these approval columns are kept for history only and are not read |
-| `assessments` (V4) | `category`, `description`, `weight`, `updated_by`; table `assessment_revisions` | Weighted grading; see `SMARTTRACK_FINAL_REFINEMENT.md` |
+| `assessments` (V4) | `category`, `description`, `weight`, `updated_by`; table `assessment_revisions` | Weighted grading; see [`docs/archive/SMARTTRACK_FINAL_REFINEMENT.md`](docs/archive/SMARTTRACK_FINAL_REFINEMENT.md) |
 | `grades` | `updated_by` | Who last changed the grade |
 | `audit` | `details` | Readable context (e.g. `Fall 2026: closed → active`) |
 
@@ -107,10 +124,8 @@ Rules enforced on the server:
 
 ## US13–US21 (attendance, analytics, reports)
 
-Attendance per lesson (Present / Absent / Excused), student grades with weighted course grades, letters and Pass/Fail, student attendance,
-a performance dashboard with charts, low-performance and attendance warnings, parent child-performance views,
-PDF/Excel reports and teacher class comparison. Details, calculation rules and the manual test checklist are in
-`US13-21_IMPLEMENTATION.md`; test results are in `US13-21_QA_REPORT.md`.
+The stories are documented in the [user story guides](#user-story-guides). Older implementation notes and QA results are archived in
+[`docs/archive/US13-21_IMPLEMENTATION.md`](docs/archive/US13-21_IMPLEMENTATION.md) and [`docs/archive/US13-21_QA_REPORT.md`](docs/archive/US13-21_QA_REPORT.md).
 
 After updating the code, install the two new report libraries and apply the additive migration once (back up first):
 
@@ -142,7 +157,7 @@ Migration `migrations/006_calendar_credits_enrollment.sql` (run through `app.py 
 
 ## Interface
 
-See `REDESIGN_UI.md` for the redesigned interface (sidebar per role, tabs, dialogs).
+See [`docs/archive/REDESIGN_UI.md`](docs/archive/REDESIGN_UI.md) for the redesigned interface (sidebar per role, tabs, dialogs).
 Admins land on **Overview**; teachers, students and parents land on their own **Overview** at `/dashboard`.
 
 ## Tests
@@ -205,11 +220,7 @@ For local testing, set `DEVELOPMENT_EMAIL=1` and leave SMTP empty: codes are pri
 For real email (e.g. Gmail with an App Password), set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
 `SMTP_FROM`, `SMTP_PASSWORD` and `ADMIN_EMAIL` in `.env`. Never commit `.env`.
 
-## US1–9 summary
-
-Landing page; Student/Teacher registration, Parent registration by student invitation; email codes;
-login/logout with throttling; profiles; teacher approval; one-use 7-day parent invitations and unlinking;
-email/password change and reset; Admin user list, search, block/unblock, teacher approval and audit log.
+## Security
 
 Security: PBKDF2-SHA256 passwords, CSRF tokens on every form, server-side role checks, hashed one-use
 codes, session invalidation on password change. This is a local MVP; for public deployment use HTTPS
