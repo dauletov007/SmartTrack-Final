@@ -160,10 +160,11 @@ def test_form_error_returns_to_courses_instead_of_json():
 
 
 def test_sql_migration_files_match_code():
-    from academic import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5
+    from academic import MIGRATION_V2, MIGRATION_V3, MIGRATION_V4, MIGRATION_V5, MIGRATION_V10
     for name, statements in (('002_us10_12_workflow.sql', MIGRATION_V2), ('003_us13_21_attendance.sql', MIGRATION_V3),
                              ('004_final_refinement_weighted_grading.sql', MIGRATION_V4),
-                             ('005_student_coach_requests.sql', MIGRATION_V5)):
+                             ('005_student_coach_requests.sql', MIGRATION_V5),
+                             ('010_student_coach_chat.sql', MIGRATION_V10)):
         sql=(app.ROOT/'migrations'/name).read_text()
         for statement in statements:
             assert statement.strip() in sql, (name, statement[:60])

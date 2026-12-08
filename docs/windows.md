@@ -153,19 +153,20 @@ Without `SMARTTRACK_TEST_DATABASE_URL`, only the tests that do not need a databa
 
 ## 8. Optional: enable the AI study assistant
 
-Create a **new** key in OpenAI Platform (never reuse the key that was published in this repository), set it in the
-terminal before starting the server — or put it in `.env` — and restart Uvicorn:
+The assistant uses the Gemini API free tier and only answers the demo students, so it needs demo mode with fictional data
+(see the README). Create a key in Google AI Studio on a project without billing, set it in the terminal before starting the
+server — or put it in `.env` — and restart Uvicorn:
 
 ```powershell
-$env:OPENAI_API_KEY = "PASTE_YOUR_NEW_KEY_HERE"
+$env:GEMINI_API_KEY = "PASTE_YOUR_KEY_HERE"
 ```
 
 ```powershell
-$env:SMARTTRACK_AI_MODEL = "gpt-4.1-mini"
+$env:SMARTTRACK_AI_MODEL = "gemini-3.5-flash-lite"
 ```
 
 To turn the assistant off again in this terminal:
 
 ```powershell
-Remove-Item Env:OPENAI_API_KEY
+Remove-Item Env:GEMINI_API_KEY
 ```

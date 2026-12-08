@@ -232,10 +232,21 @@ so that key must be revoked in the OpenAI dashboard and never reused. Keep all k
 
 ## Optional AI study assistant
 
-Set `OPENAI_API_KEY` in the server environment (and optionally `SMARTTRACK_AI_MODEL`, default `gpt-4.1-mini`) to show a study
-assistant on the student Overview. It sends grade and attendance summaries for the selected semester with temporary course numbers,
-without names, email addresses, course titles or database IDs. One request per minute per student; answers are stored so a page
-reload never calls the API again.
+The student Overview can show an AI study assistant (**AI study assistant → What should I improve?**). It uses the free tier
+of the Gemini API (model `gemini-3.5-flash-lite`; `SMARTTRACK_AI_MODEL` can name another model). Free-tier content may be used
+to improve Google products, so the assistant is **demo only**: it runs only on a demo deployment with fictional data, for the
+student accounts listed in `DEMO_LOGIN_EMAILS` while `DEMO_MODE=1`. Every other student sees no assistant, and nothing is sent.
+
+To enable it on the demo deployment, set `GEMINI_API_KEY` (a key from Google AI Studio on a project without billing) next to the
+[demo mode](#demo-mode) variables. It sends grade and attendance summaries for the selected semester with temporary course
+numbers, without names, email addresses, course titles or database IDs. One request per minute per student; answers are stored
+so a page reload never calls the API again.
+
+Below the button, the same card has a chat (**Send**): the student asks about the selected semester and can ask follow-ups.
+Each question (up to 500 characters) goes to Gemini with the same semester summary and the last three questions and answers;
+course titles the student types are replaced by course numbers. The conversation is stored for 24 hours for that student and
+semester only, and shares the one-minute limit with the button. If Gemini fails, the earlier conversation stays and the
+unanswered question is put back in the text field to send again. Run `python3 app.py init-db` once to add the chat column.
 
 ## Upgrading an existing database
 

@@ -1,6 +1,6 @@
 """Regression tests for the student AI study assistant (QA report for commit ce53efd).
 
-The OpenAI provider is always replaced by a local fake (httpx.post is monkeypatched); no real request is made.
+The Gemini provider is always replaced by a local fake (httpx.post is monkeypatched); no real request is made.
 Covered: failure → immediate retry → success → one-minute limit; F5 after POST → 303 → GET never calls the provider
 again; parallel requests of one student call the provider once; finishing a request releases only its own
 reservation; no PostgreSQL transaction or lock is held while the provider is called; nothing from the advice or the
@@ -21,14 +21,17 @@ from test_integration import World, database, clean  # noqa: F401  (autouse: sep
 ADVICE = 'Course 1: revise the first chapters with a weekly plan.'
 
 
+GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
+DEMO_STUDENTS = 'alice@test.io,bob@test.io'   # the assistant only runs for allowlisted demo students
+
+
 def ok_response(text=ADVICE):
-    return httpx.Response(200, request=httpx.Request('POST', 'https://api.openai.com/v1/responses'), json={
-        'status': 'completed',
-        'output': [{'type': 'message', 'content': [{'type': 'output_text', 'text': text}]}]})
+    return httpx.Response(200, request=httpx.Request('POST', GEMINI_URL), json={
+        'candidates': [{'content': {'role': 'model', 'parts': [{'text': text}]}, 'finishReason': 'STOP'}]})
 
 
 class Provider:
-    """Fake OpenAI: each call takes the next behaviour ('ok' or 'fail'); records the calls."""
+    """Fake Gemini: each call takes the next behaviour ('ok' or 'fail'); records the calls."""
 
     def __init__(self, *plan):
         self.plan, self.calls, self.during_call = list(plan), [], []
@@ -49,7 +52,9 @@ class Provider:
 
 @pytest.fixture
 def graded_world(monkeypatch):
-    monkeypatch.setenv('OPENAI_API_KEY', 'test-key')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setenv('DEMO_MODE', '1')
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', DEMO_STUDENTS)
     w = World()
     t = Session('john@test.io')
     aid = w.approved_assessment(t, title='Midterm', weight='60')
@@ -213,3 +218,221 @@ def test_deleting_a_student_removes_their_assistant_requests(graded_world, monke
     assert w.admin.submit('/admin/users/delete', {'target_id': w.s1, 'fingerprint': fp, 'confirm': 'delete'},
                           referer='/admin/users')[3]
     assert q('SELECT * FROM student_coach_requests WHERE student_id=%s', (w.s1,)) == []
+
+
+@pytest.mark.parametrize('mode, allowlist', [('0', DEMO_STUDENTS), ('1', 'bob@test.io'), ('1', '')])
+def test_students_outside_the_demo_allowlist_never_reach_the_free_api(graded_world, monkeypatch, mode, allowlist):
+    """Free-tier content may be used by the provider, so real (non-demo) student records are never sent."""
+    w = graded_world
+    provider = Provider()
+    monkeypatch.setattr(httpx, 'post', provider)
+    monkeypatch.setenv('DEMO_MODE', mode)
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', allowlist)
+    alice = Session('alice@test.io')                       # graded, but not an allowlisted demo student here
+    page = alice.get('/dashboard?semester=%d' % w.sem).text
+    assert 'What should I improve?' not in page and 'AI study assistant' not in page
+    location, page = ask(alice, w.sem)
+    assert 'The assistant is currently unavailable.' in page
+    assert provider.calls == [] and q('SELECT * FROM student_coach_requests') == []
+
+
+def test_more_than_three_demo_accounts_disable_the_assistant(graded_world, monkeypatch):
+    w = graded_world
+    provider = Provider()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', DEMO_STUDENTS + ',x@test.io,y@test.io')
+    location, page = ask(alice, w.sem)
+    assert 'The assistant is currently unavailable.' in page and provider.calls == []
+
+
+def test_demo_student_request_uses_gemini_free_model(graded_world, monkeypatch):
+    w = graded_world
+    seen = []
+
+    def provider(url, *, headers, json, timeout):
+        seen.append((url, headers, json))
+        return ok_response()
+
+    monkeypatch.delenv('SMARTTRACK_AI_MODEL', raising=False)
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    assert 'What should I improve?' in alice.get('/dashboard?semester=%d' % w.sem).text
+    location, page = ask(alice, w.sem)
+    assert ADVICE in page and 'Course 1 · Mathematics' in page
+    [(url, headers, body)] = seen
+    assert url == GEMINI_URL and 'test-key' not in url
+    assert headers == {'x-goog-api-key': 'test-key'}
+    assert 'English' in body['systemInstruction']['parts'][0]['text']
+    assert json.loads(body['contents'][0]['parts'][0]['text'])[0]['course_number'] == 1
+    assert 'Mathematics' not in json.dumps(body) and 'alice' not in json.dumps(body)
+
+
+# --- Chat in the same card -------------------------------------------------------------------------------------------
+
+class Chat:
+    """Fake Gemini for chat: answers 'Answer N', or fails when the next planned behaviour is 'fail'."""
+
+    def __init__(self, *plan):
+        self.plan, self.calls = list(plan), []
+
+    def __call__(self, url, *, headers, json, timeout):
+        self.calls.append(json)
+        if (self.plan.pop(0) if self.plan else 'ok') == 'fail':
+            raise httpx.ReadTimeout('provider timed out')
+        return ok_response('Answer %d' % len(self.calls))
+
+
+def chat(session, semester, question):
+    return session.post('/dashboard/chat?semester=%d' % semester, {'question': question})
+
+
+def sent(session, semester, question):
+    """Send a question that reaches the provider: POST → 303 → GET of the Overview card."""
+    r = chat(session, semester, question)
+    assert r.status_code == 303, (r.status_code, r.text[:300])
+    assert r.headers['location'] == '/dashboard?semester=%d#student-coach' % semester
+    page = session.get(r.headers['location'])
+    assert page.status_code == 200
+    return page.text
+
+
+def end_cooldown():
+    with app.db() as c:
+        c.execute('UPDATE student_coach_requests SET finished_at=finished_at-61, created_at=created_at-61')
+
+
+def texts(call):
+    return [(m['role'], m['parts'][0]['text']) for m in call['contents']]
+
+
+def test_chat_question_and_answer_appear_in_the_card(graded_world, monkeypatch):
+    w = graded_world
+    provider = Chat()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    page = alice.get('/dashboard?semester=%d' % w.sem).text
+    assert 'What should I improve?' in page and 'name="question"' in page and '>Send<' in page
+
+    page = sent(alice, w.sem, 'Why is my Mathematics grade provisional?')
+    assert 'Why is my Mathematics grade provisional?' in page and 'Answer 1' in page
+    assert 'Course 1 · Mathematics' in page and 'What should I improve?' in page   # the button stays
+    [call] = provider.calls
+    # The selected semester's aggregates go in the instructions; the course title is replaced by its number.
+    instructions = call['systemInstruction']['parts'][0]['text']
+    assert '"grade_state": "provisional"' in instructions and 'English' in instructions
+    assert texts(call) == [('user', 'Why is my course 1 grade provisional?')]
+    assert 'Mathematics' not in json.dumps(call) and 'alice' not in json.dumps(call)
+    row = q1('SELECT student_id, semester_id, status, question, advice FROM student_coach_requests')
+    assert (row['student_id'], row['semester_id'], row['status']) == (w.s1, w.sem, 'succeeded')
+    assert (row['question'], row['advice']) == ('Why is my Mathematics grade provisional?', 'Answer 1')
+    assert 'Answer 1' not in session_payload(alice) and 'provisional' not in session_payload(alice)
+    # The button still works as before, and its request carries no chat history.
+    end_cooldown()
+    location, page = ask(alice, w.sem)
+    assert 'Answer 2' in page
+    assert json.loads(provider.calls[-1]['contents'][0]['parts'][0]['text'])[0]['course_number'] == 1
+    assert len(provider.calls[-1]['contents']) == 1
+
+
+def test_follow_up_uses_the_recent_conversation_and_the_language(graded_world, monkeypatch):
+    w = graded_world
+    provider = Chat()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    sent(alice, w.sem, 'Why is my Mathematics grade provisional?')
+    end_cooldown()
+    alice.get('/lang/ru')
+    page = sent(alice, w.sem, 'What should I focus on before the final?')
+    assert 'Answer 1' in page and 'Answer 2' in page and 'Отправить' in page and 'Помощник' in page
+    follow_up = provider.calls[1]
+    assert texts(follow_up) == [('user', 'Why is my course 1 grade provisional?'), ('model', 'Answer 1'),
+                                ('user', 'What should I focus on before the final?')]
+    assert 'Russian' in follow_up['systemInstruction']['parts'][0]['text']
+    assert '"final_exam_percent_needed_to_pass"' in follow_up['systemInstruction']['parts'][0]['text']
+
+
+def test_only_the_most_recent_messages_are_sent(graded_world, monkeypatch):
+    w = graded_world
+    provider = Chat()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    for n in range(1, 6):
+        sent(alice, w.sem, 'Question %d' % n)
+        end_cooldown()
+    last = texts(provider.calls[-1])
+    assert len(last) == 7                                  # 3 earlier questions and answers + the new question
+    assert last[0] == ('user', 'Question 2') and last[-1] == ('user', 'Question 5')
+    assert last[-2] == ('model', 'Answer 4')
+
+
+def test_failure_keeps_the_conversation_and_the_question_for_a_retry(graded_world, monkeypatch):
+    w = graded_world
+    provider = Chat('ok', 'fail', 'ok')
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    sent(alice, w.sem, 'Why is my Mathematics grade provisional?')
+    end_cooldown()
+    page = sent(alice, w.sem, 'What should I focus on before the final?')
+    assert 'The assistant is currently unavailable.' in page and 'Not answered' in page
+    assert 'Answer 1' in page                                                     # earlier turn kept
+    assert '>What should I focus on before the final?</textarea>' in page          # ready to send again
+    page = sent(alice, w.sem, 'What should I focus on before the final?')         # immediate retry: no limit
+    assert 'Answer 3' in page and 'Not answered' not in page
+    assert page.count('What should I focus on before the final?') == 1             # no duplicate after the retry
+    assert texts(provider.calls[2])[:2] == [('user', 'Why is my course 1 grade provisional?'), ('model', 'Answer 1')]
+    assert len(texts(provider.calls[2])) == 3                                      # the failed turn is not history
+
+
+def test_limit_busy_and_invalid_questions_are_not_lost(graded_world, monkeypatch):
+    w = graded_world
+    provider = Chat()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    sent(alice, w.sem, 'First question')
+    r = chat(alice, w.sem, 'Second question within a minute')                    # shared one-minute limit
+    assert r.status_code == 200 and 'Wait one minute' in r.text
+    assert '>Second question within a minute</textarea>' in r.text
+    too_long = 'x' * 501
+    r = chat(alice, w.sem, too_long)
+    assert r.status_code == 200 and 'Enter a question of up to 500 characters.' in r.text and too_long in r.text
+    assert chat(alice, w.sem, '   ').status_code == 200
+    assert len(provider.calls) == 1 and q1('SELECT COUNT(*) n FROM student_coach_requests')['n'] == 1
+
+
+def test_conversation_is_private_to_the_student_and_the_semester(graded_world, monkeypatch):
+    w = graded_world
+    monkeypatch.setattr(httpx, 'post', Chat())
+    alice, bob = Session('alice@test.io'), Session('bob@test.io')
+    sent(alice, w.sem, 'Alice private question')
+    assert 'Alice private question' not in bob.get('/dashboard?semester=%d' % w.sem).text
+    page = sent(bob, w.sem, 'Bob question')
+    assert 'Alice private question' not in page and 'Answer 1' not in page and 'Answer 2' in page
+    with app.db() as c:                                     # the same turn under another semester is not shown here
+        c.execute('UPDATE student_coach_requests SET semester_id=semester_id+1000 WHERE student_id=%s', (w.s1,))
+    assert 'Alice private question' not in alice.get('/dashboard?semester=%d' % w.sem).text
+
+
+@pytest.mark.parametrize('mode, allowlist', [('0', DEMO_STUDENTS), ('1', 'bob@test.io')])
+def test_chat_is_blocked_for_non_demo_students(graded_world, monkeypatch, mode, allowlist):
+    w = graded_world
+    provider = Chat()
+    monkeypatch.setattr(httpx, 'post', provider)
+    monkeypatch.setenv('DEMO_MODE', mode)
+    monkeypatch.setenv('DEMO_LOGIN_EMAILS', allowlist)
+    alice = Session('alice@test.io')
+    assert 'name="question"' not in alice.get('/dashboard?semester=%d' % w.sem).text
+    r = chat(alice, w.sem, 'Why is my Mathematics grade provisional?')
+    assert r.status_code == 200 and 'The assistant is currently unavailable.' in r.text
+    assert provider.calls == [] and q('SELECT * FROM student_coach_requests') == []
+
+
+def test_chat_denials_stay_403(graded_world, monkeypatch):
+    w = graded_world
+    provider = Chat()
+    monkeypatch.setattr(httpx, 'post', provider)
+    alice = Session('alice@test.io')
+    assert alice.post('/dashboard/chat', {'csrf_token': 'forged', 'question': 'Hi'}).status_code == 403
+    for email in ('john@test.io', 'parent@test.io', 'admin@test.io'):
+        assert chat(Session(email), w.sem, 'Hi').status_code == 403
+    assert provider.calls == [] and q('SELECT * FROM student_coach_requests') == []
