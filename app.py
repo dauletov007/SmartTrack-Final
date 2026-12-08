@@ -526,9 +526,60 @@ def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Fo
     return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
 
 
+@app.post('/dashboard/chat')
+def student_coach_chat(req: Request, semester: int = 0, csrf_token: str = Form(...), question: str = Form('')):
+    """Chat with the student AI study assistant, in the same card and with the same rules as the advice button.
+
+    Same three steps as request_student_advice (reserve, call the provider with no transaction open, finish), so the
+    one-minute limit, the busy check and the demo-only access are shared. The question and the answer are stored in
+    the student's own request row for the selected semester; the cookie never holds them. A question that is not sent
+    (too long, limit, busy, unavailable) is shown again in the text field instead of being lost; a provider failure
+    keeps the question as the unanswered latest turn so the student can send it again."""
+    u = require(req, 'student')
+    guard(req, csrf_token)
+    from academic import overview_data
+    text = question.replace('\r\n', '\n').strip()
+    if not text or len(text) > student_coach.QUESTION_MAX_CHARS:
+        return render_dashboard(req, u, semester, coach_state='question', chat_draft=text)
+    key = coach_key(u)
+    with db() as c:
+        overview = overview_data(c, u, semester)
+        sem = overview.get('perf_semester')
+        semester_id = sem['id'] if sem else None
+        summaries, titles = student_coach.study_context(overview['perf'])
+        state, request_id, history = '', None, []
+        if not key:
+            state = 'unavailable'
+        elif not summaries:
+            state = 'empty'
+        else:
+            history = coach_chat_history(coach_chat_turns(c, u['id'], semester_id))
+            state, request_id = reserve_coach_request(c, u['id'], semester_id, titles, text)
+    if not request_id:
+        return render_dashboard(req, u, semester, coach_state=state, chat_draft=text)
+    # The transaction above is committed and its connection closed before the (slow) provider call.
+    try:
+        answer, outcome = student_coach.chat_reply(summaries, titles, history, text, req.session.get('lang'), key), 'succeeded'
+    except student_coach.CoachUnavailable:
+        logger.warning('Student study chat provider unavailable')
+        answer, outcome = '', 'failed'
+    with db() as c:
+        finish_coach_request(c, request_id, u['id'], outcome, answer)
+    if outcome == 'failed':
+        req.session['coach_state'] = 'unavailable'
+    else:
+        req.session.pop('coach_state', None)
+    return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
+
+
 @app.get('/dashboard')
 def dashboard(req:Request,semester:int=0):
     u=require(req)
+    return render_dashboard(req,u,semester)
+
+
+def render_dashboard(req, u, semester, coach_state='', chat_draft=''):
+    """The Overview page. coach_state / chat_draft are set when a chat question was not sent (shown, not lost)."""
     if u['role']=='admin':return go('/academic/admin')
     from academic import overview_data
     with db() as c:
@@ -540,18 +591,26 @@ def dashboard(req:Request,semester:int=0):
             invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
         if u['role']=='parent':links=c.execute('SELECT u.id,u.full_name,u.email,p.university FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id WHERE l.parent_id=%s',(u['id'],)).fetchall()
         key = coach_key(u)
-        advice, titles, coach_state = '', [], ''
+        advice, titles, chat_turns, chat_titles = '', [], [], []
         if u['role'] == 'student':
-            coach_state = req.session.pop('coach_state', '')
+            coach_state = req.session.pop('coach_state', '') if not coach_state else coach_state
             sem = overview.get('perf_semester')
             result = coach_result(c, req.session.get('coach_request'), u['id'], sem['id'] if sem else None)
             if result and result['status'] == 'succeeded':
                 advice, titles = result['advice'], json.loads(result['titles'] or '[]')
             elif result and result['status'] == 'failed' and not coach_state:
                 coach_state = 'unavailable'
+            if key:
+                chat_turns = coach_chat_turns(c, u['id'], sem['id'] if sem else None)
+                answered = [t for t in chat_turns if t['status'] == 'succeeded']
+                chat_titles = json.loads(answered[-1]['titles'] or '[]') if answered else []
+                if not chat_draft and chat_turns and chat_turns[-1]['status'] == 'failed':
+                    chat_draft = chat_turns[-1]['question']     # the unanswered question, ready to send again
     response = view(req,'dashboard',page_title='Overview',profile=p,links=links,invites=invites,
                     stats=stats,users=users,events=events,coach_enabled=bool(key),
-                    coach_advice=advice,coach_titles=titles,coach_state=coach_state,**overview)
+                    coach_advice=advice,coach_titles=titles,coach_state=coach_state,
+                    chat_turns=chat_turns,chat_titles=chat_titles,chat_draft=chat_draft,
+                    chat_max=student_coach.QUESTION_MAX_CHARS,**overview)
     if u['role'] == 'student':
         response.headers['Cache-Control'] = 'no-store'
     return response
@@ -562,7 +621,7 @@ COACH_RESULT_SECONDS = 30 * 60  # how long a finished result is shown on the das
 COACH_KEEP_SECONDS = 24 * 3600  # older finished requests of the student are removed
 
 
-def reserve_coach_request(c, student_id, semester_id, titles):
+def reserve_coach_request(c, student_id, semester_id, titles, question=None):
     """Return (state, request_id). state is '' with a new reservation, or 'busy' / 'cooldown'.
 
     The advisory lock serialises parallel requests of the same student until this short transaction commits,
@@ -576,8 +635,9 @@ def reserve_coach_request(c, student_id, semester_id, titles):
             AND finished_at>%s LIMIT 1""", (student_id, t - student_coach.COOLDOWN_SECONDS)).fetchone():
         return 'cooldown', None
     c.execute('DELETE FROM student_coach_requests WHERE student_id=%s AND created_at<%s', (student_id, t - COACH_KEEP_SECONDS))
-    row = c.execute("""INSERT INTO student_coach_requests(student_id, semester_id, status, titles, created_at)
-        VALUES (%s, %s, 'pending', %s, %s) RETURNING id""", (student_id, semester_id, json.dumps(titles), t)).fetchone()
+    row = c.execute("""INSERT INTO student_coach_requests(student_id, semester_id, status, titles, question, created_at)
+        VALUES (%s, %s, 'pending', %s, %s, %s) RETURNING id""",
+                    (student_id, semester_id, json.dumps(titles), question, t)).fetchone()
     return '', row['id']
 
 
@@ -593,9 +653,28 @@ def coach_result(c, request_id, student_id, semester_id):
     if not request_id:
         return None
     return c.execute("""SELECT status, advice, titles FROM student_coach_requests
-        WHERE id=%s AND student_id=%s AND semester_id IS NOT DISTINCT FROM %s
+        WHERE id=%s AND student_id=%s AND semester_id IS NOT DISTINCT FROM %s AND question IS NULL
         AND status IN ('succeeded','failed') AND finished_at>%s""",
                      (request_id, student_id, semester_id, now() - COACH_RESULT_SECONDS)).fetchone()
+
+
+COACH_CHAT_SHOWN = 20   # chat turns shown in the card (the newest ones)
+
+
+def coach_chat_turns(c, student_id, semester_id):
+    """This student's chat turns for the selected semester only, oldest first (kept for COACH_KEEP_SECONDS).
+    Answered turns are kept; an unanswered (failed or still pending) turn is shown only while it is the latest one,
+    so a retry of a failed question does not leave a duplicate behind."""
+    rows = c.execute("""SELECT id, status, question, advice, titles FROM student_coach_requests
+        WHERE student_id=%s AND semester_id IS NOT DISTINCT FROM %s AND question IS NOT NULL AND created_at>%s
+        ORDER BY id DESC LIMIT %s""", (student_id, semester_id, now() - COACH_KEEP_SECONDS, COACH_CHAT_SHOWN)).fetchall()
+    rows.reverse()
+    return [r for i, r in enumerate(rows) if r['status'] == 'succeeded' or i == len(rows) - 1]
+
+
+def coach_chat_history(turns):
+    """Earlier answered (question, answer) pairs for the model; chat_reply keeps only the most recent messages."""
+    return [(t['question'], t['advice']) for t in turns if t['status'] == 'succeeded']
 
 @app.get('/admin/users')
 def admin_users(req:Request,q:str='',role:str='',status:str=''):
@@ -827,7 +906,8 @@ def check_schema():
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='course_enrollments'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='subjects' AND column_name='contact_hours'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='class_sessions'").fetchone() and \
-               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='course_offerings' AND column_name='credits_frozen'").fetchone()
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='course_offerings' AND column_name='credits_frozen'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='student_coach_requests' AND column_name='question'").fetchone()
         if not ok:
             logger.error('SmartTrack database schema is out of date. Back up the database, then run: /usr/bin/python3 app.py init-db')
             print('\n*** SmartTrack: database schema is out of date. Back up, then run: /usr/bin/python3 app.py init-db ***\n',flush=True)

@@ -68,6 +68,8 @@
       <p role="status">{{ 'Подождите минуту перед следующим запросом.' if lang=='ru' else 'Wait one minute before requesting more advice.' }}</p>
     {% elif coach_state=='busy' %}
       <p role="status">{{ 'Предыдущий запрос ещё выполняется. Обновите страницу через несколько секунд.' if lang=='ru' else 'Your previous request is still running. Reload the page in a few seconds.' }}</p>
+    {% elif coach_state=='question' %}
+      <p role="status">{{ 'Введите вопрос длиной до %d символов.' % chat_max if lang=='ru' else 'Enter a question of up to %d characters.' % chat_max }}</p>
     {% elif coach_state=='unavailable' %}
       <p role="status">{{ 'Помощник сейчас недоступен. Попробуйте ещё раз.' if lang=='ru' else 'The assistant is currently unavailable. You can try again now.' }}</p>
     {% elif coach_state=='empty' or (not coach_advice and not (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused)) %}
@@ -82,6 +84,32 @@
       <form method="post" action="/dashboard{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}#student-coach">
         <input type="hidden" name="csrf_token" value="{{ csrf }}">
         <button class="btn primary" type="submit">{{ 'Что мне улучшить?' if lang=='ru' else 'What should I improve?' }}</button>
+      </form>
+      {# Chat: this student's questions and answers for the selected semester only. #}
+      {% if chat_turns %}
+      <div class="mt-18" aria-live="polite">
+        {% for t in chat_turns %}
+          <p style="white-space:pre-line;overflow-wrap:anywhere"><strong>{{ 'Вы' if lang=='ru' else 'You' }}:</strong> {{ t.question }}</p>
+          {% if t.status=='succeeded' %}
+            <p style="white-space:pre-line;overflow-wrap:anywhere"><strong>{{ 'Помощник' if lang=='ru' else 'Assistant' }}:</strong> {{ t.advice }}</p>
+          {% elif t.status=='pending' %}
+            <p class="small muted">{{ 'Ответ ещё готовится. Обновите страницу через несколько секунд.' if lang=='ru' else 'The answer is still being prepared. Reload the page in a few seconds.' }}</p>
+          {% else %}
+            <p class="small muted">{{ 'Без ответа. Вопрос ниже — отправьте его ещё раз.' if lang=='ru' else 'Not answered. The question is below; send it again.' }}</p>
+          {% endif %}
+        {% endfor %}
+        {% if chat_titles %}<ul class="small muted">{% for title in chat_titles %}<li>{{ 'Курс' if lang=='ru' else 'Course' }} {{ loop.index }} · {{ title }}</li>{% endfor %}</ul>{% endif %}
+      </div>
+      {% endif %}
+      <form method="post" action="/dashboard/chat{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}#student-coach" class="form mt-18">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="field">
+          <label for="coach-question">{{ 'Задайте вопрос о своей учёбе в этом семестре' if lang=='ru' else 'Ask about your studies this semester' }}</label>
+          <textarea id="coach-question" name="question" rows="3" maxlength="{{ chat_max }}" required
+            placeholder="{{ 'Например: почему моя оценка по математике предварительная?' if lang=='ru' else 'For example: Why is my Mathematics grade provisional?' }}">{{ chat_draft }}</textarea>
+          <span class="small muted">{{ 'До %d символов. Не указывайте личные данные.' % chat_max if lang=='ru' else 'Up to %d characters. Do not include personal details.' % chat_max }}</span>
+        </div>
+        <div><button class="btn primary" type="submit">{{ 'Отправить' if lang=='ru' else 'Send' }}</button></div>
       </form>
     {% endif %}
   </div>

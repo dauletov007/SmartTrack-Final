@@ -242,6 +242,12 @@ To enable it on the demo deployment, set `GEMINI_API_KEY` (a key from Google AI 
 numbers, without names, email addresses, course titles or database IDs. One request per minute per student; answers are stored
 so a page reload never calls the API again.
 
+Below the button, the same card has a chat (**Send**): the student asks about the selected semester and can ask follow-ups.
+Each question (up to 500 characters) goes to Gemini with the same semester summary and the last three questions and answers;
+course titles the student types are replaced by course numbers. The conversation is stored for 24 hours for that student and
+semester only, and shares the one-minute limit with the button. If Gemini fails, the earlier conversation stays and the
+unanswered question is put back in the text field to send again. Run `python3 app.py init-db` once to add the chat column.
+
 ## Upgrading an existing database
 
 Back up first, then run `python3 app.py init-db` once. Every migration in [`migrations/`](migrations/) is additive and repeatable:

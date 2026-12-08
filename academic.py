@@ -335,10 +335,16 @@ MIGRATION_V9 = [
  WHERE sub.id=o.subject_id AND s.id=o.semester_id AND s.status='closed' AND o.credits_frozen IS NULL AND sub.credits IS NOT NULL""",
 ]
 
+# Version 10: chat of the student AI study assistant. Additive only. A request row with a question is one chat turn
+# (question and answer) of that student and semester; rows without a question stay "What should I improve?" requests.
+MIGRATION_V10 = [
+"ALTER TABLE student_coach_requests ADD COLUMN IF NOT EXISTS question TEXT",
+]
+
 
 def migrate(c):
     for statement in (MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5 + MIGRATION_V6
-                      + MIGRATION_V7 + MIGRATION_V8 + MIGRATION_V9):
+                      + MIGRATION_V7 + MIGRATION_V8 + MIGRATION_V9 + MIGRATION_V10):
         c.execute(statement)
 
 

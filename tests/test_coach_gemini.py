@@ -100,3 +100,28 @@ def test_model_setting(monkeypatch, value, expected):
     monkeypatch.setattr(httpx, 'post', post)
     student_coach.generate_advice(SUMMARY, 'en', 'k')
     assert urls == ['https://generativelanguage.googleapis.com/v1beta/models/%s:generateContent' % expected]
+
+
+def test_course_titles_in_questions_become_course_numbers():
+    titles = ['Mathematics', 'Applied Mathematics', 'C++']
+    assert student_coach.anonymise('mathematics vs APPLIED MATHEMATICS and C++?', titles) == \
+        'course 1 vs course 2 and course 3?'
+    assert student_coach.anonymise('Mathematical logic', titles) == 'Mathematical logic'
+
+
+def test_chat_reply_limits_question_and_history(monkeypatch):
+    bodies = []
+
+    def post(url, *, headers, json, timeout):
+        bodies.append(json)
+        return reply(**candidate([{'text': 'ok'}]))(url, headers=headers, json=json, timeout=timeout)
+
+    monkeypatch.setattr(httpx, 'post', post)
+    history = [('Q%d' % n, 'A%d ' % n + 'y' * 5000) for n in range(1, 6)]
+    assert student_coach.chat_reply(SUMMARY, ['Mathematics'], history, 'z' * 900, 'en', 'k') == 'ok'
+    contents = bodies[0]['contents']
+    assert [m['role'] for m in contents] == ['user', 'model'] * 3 + ['user']
+    assert contents[0]['parts'][0]['text'] == 'Q3'
+    assert all(len(m['parts'][0]['text']) <= student_coach.HISTORY_TEXT_MAX for m in contents[:-1])
+    assert len(contents[-1]['parts'][0]['text']) == student_coach.QUESTION_MAX_CHARS
+    assert '"course_number": 1' in bodies[0]['systemInstruction']['parts'][0]['text']
