@@ -512,3 +512,9 @@ dialog.modal[open]{animation:pop .14s ease-out}
 .att-hist li.sel{background:var(--selected)}
 @media (max-width:900px){.att-lists{grid-template-columns:1fr}}
 #att-confirm [hidden]{display:none}
+
+/* Profile: read-only facts (label / value pairs) */
+.facts{display:grid;grid-template-columns:minmax(120px,max-content) 1fr;gap:8px 18px;margin:0}
+.facts dt{color:var(--text-2);font-size:13px}
+.facts dd{margin:0;overflow-wrap:anywhere}
+.card-body.facts + .form.card-body{border-top:1px solid var(--border)}

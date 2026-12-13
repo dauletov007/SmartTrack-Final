@@ -219,14 +219,18 @@ def test_csv_and_excel_import():
 
 
 def test_join_requests_individual_and_bulk():
+    """Students can no longer send join requests; requests that already exist stay reviewable by the administrator."""
     w = World(with_course=False)
     a = w.admin
-    for e in ('f@test.io', 'g@test.io', 'h@test.io'):
-        make_user(e, 'student')
+    sids = [make_user(e, 'student') for e in ('f@test.io', 'g@test.io', 'h@test.io')]
     f, g, h = (Session(e) for e in ('f@test.io', 'g@test.io', 'h@test.io'))
     for s in (f, g, h):
-        assert 'Request sent' in s.submit('/academic/group/request', {'group_id': w.g1})[3]
-    assert 'pending' in f.submit('/academic/group/request', {'group_id': w.g2}, referer='/academic/join')[2]
+        r = s.post('/academic/group/request', {'group_id': w.g1})
+        assert r.status_code == 403 and 'assigned by an administrator' in r.text
+    assert not q('SELECT * FROM group_join_requests')                       # nothing was created by students
+    # Requests sent before the change are kept and handled by the administrator as before.
+    for sid in sids:
+        q('INSERT INTO group_join_requests(student_id,group_id,created_at) VALUES(%s,%s,%s) RETURNING id', (sid, w.g1, 1))
     reqs = ids('group_join_requests')
     # Individual rejection
     assert '1 request(s) rejected' in a.submit('/academic/group/requests/review', {'ids': reqs[0], 'decision': 'rejected'})[3]
@@ -237,8 +241,10 @@ def test_join_requests_individual_and_bulk():
     assert len(q('SELECT * FROM group_memberships WHERE group_id=%s AND until_at IS NULL', (w.g1,))) == 4
     # Re-processing is rejected clearly
     assert 'already processed' in a.submit('/academic/group/requests/review', {'ids': reqs[0], 'decision': 'approved'})[2]
-    # Student already in a group cannot request
-    assert 'already in a group' in g.submit('/academic/group/request', {'group_id': w.g2}, referer='/academic/join')[2]
+    # A student in a group cannot change it either; the group is shown in the profile.
+    assert g.post('/academic/group/request', {'group_id': w.g2}).status_code == 403
+    assert g.client.get('/academic/my-group', follow_redirects=False).headers['location'] == '/profile#academic'
+    assert q1('SELECT group_code FROM academic_groups WHERE id=%s', (w.g1,))['group_code'] in g.get('/profile').text
 
 
 # --------------------------------------------------------------------------- US10 course assignment
@@ -870,8 +876,10 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
         })
 
     monkeypatch.setattr(httpx, 'post', provider)
-    assert 'What should I improve?' in student.get('/dashboard').text
+    assert 'What should I improve?' in student.get('/assistant').text
+    assert 'What should I improve?' not in student.get('/dashboard').text      # no longer on the Overview
     assert 'What should I improve?' not in Session('parent@test.io').get('/dashboard').text
+    assert Session('parent@test.io').get('/assistant').status_code == 403
     assert Session('parent@test.io').post('/dashboard').status_code == 403
     assert TestClient(app.app).post('/dashboard', data={'csrf_token': 'x'}).status_code == 403
     assert student.post('/dashboard', {'csrf_token': 'wrong'}).status_code == 403
@@ -880,7 +888,7 @@ def test_student_coach_uses_only_own_semester_data(monkeypatch):
     student.get('/lang/ru')
     posted = student.post(f'/dashboard?semester={world.sem}', {'student_id': world.s2})
     assert posted.status_code == 303                                     # POST → 303 → GET
-    assert posted.headers['location'] == f'/dashboard?semester={world.sem}#student-coach'
+    assert posted.headers['location'] == f'/assistant?semester={world.sem}#student-coach'
     response = student.get(posted.headers['location'])
     assert response.status_code == 200
     assert response.headers['Cache-Control'] == 'no-store'
@@ -938,7 +946,7 @@ def test_student_coach_without_records_or_api_key(monkeypatch):
     assert 'What should I improve?' not in response.text
 
     monkeypatch.delenv('GEMINI_API_KEY')
-    assert 'AI study assistant' not in student.get('/dashboard').text
+    assert 'id="student-coach"' not in student.get('/assistant').text
     response = student.post('/dashboard')
     assert response.status_code == 303
     response = student.get(response.headers['location'])

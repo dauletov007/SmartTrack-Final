@@ -5,17 +5,46 @@
   <div><h1 class="page-title">{{ _('Overview') }}</h1></div>
   <div class="page-actions"><a class="btn" href="/academic/groups">{{ ui.icon('users') }}{{ _('Groups') }}</a><a class="btn primary" href="/academic/courses?assign=1">{{ ui.icon('plus') }}{{ _('Assign course') }}</a></div>
 </div>
-<section class="stats">
+<section class="stats" id="overview-stats">
   <a class="stat" href="/admin/users?role=student"><span class="stat-label">{{ ui.icon('graduation') }}{{ _('Total students') }}</span><span class="stat-value">{{counts.students_total}}</span><span class="stat-note">{{ _n('{n} in groups', '{n} in groups', counts.students) }}</span></a>
   <a class="stat" href="/academic/teachers"><span class="stat-label">{{ ui.icon('teacher') }}{{ _('Total teachers') }}</span><span class="stat-value">{{counts.teachers}}</span><span class="stat-note">{{ _('approved') }}</span></a>
+  <a class="stat" href="/admin/users?role=parent"><span class="stat-label">{{ ui.icon('heart') }}{{ _('Total parents') }}</span><span class="stat-value">{{counts.parents}}</span></a>
   <a class="stat" href="/academic/courses"><span class="stat-label">{{ ui.icon('book') }}{{ _('Active courses') }}</span><span class="stat-value">{{counts.offerings}}</span><span class="stat-note">{{ _n('{n} subject', '{n} subjects', counts.subjects) }}</span></a>
-  <a class="stat" href="/academic/groups"><span class="stat-label">{{ ui.icon('users') }}{{ _('Academic groups') }}</span><span class="stat-value">{{counts.groups}}</span><span class="stat-note">{{ _n('{n} student unassigned', '{n} students unassigned', counts.unassigned) }}</span></a>
-  <a class="stat" href="/academic/semesters"><span class="stat-label">{{ ui.icon('calendar') }}{{ _('Current semester') }}</span><span class="stat-value text">{{ semester.label if semester else '—' }}</span><span class="stat-note">{% if semester %}{{ {'active':_('Open for grading'),'draft':_c('semester','Draft'),'closed':_c('semester','Closed')}.get(semester.status) }}{% else %}{{ _('Not set') }}{% endif %}</span></a>
+  <a class="stat" href="/academic/groups"><span class="stat-label">{{ ui.icon('users') }}{{ _('Academic groups') }}</span><span class="stat-value">{{counts.groups}}</span></a>
 </section>
-{% set attention = [(_('Group join requests'), counts.pending_requests, '/academic/groups?tab=requests', 'inbox'),
-                    (_('Teachers awaiting approval'), counts.pending_teachers, '/academic/teachers#pending', 'teacher')] %}
-{% set todo = attention|selectattr(1)|list %}
-{% if todo %}<div class="grid cols-3 mb-18">{% for label,n,href,ic in todo %}<a class="card" href="{{href}}" style="padding:12px 16px;display:flex;align-items:center;gap:12px"><span class="dot-icon accent">{{ ui.icon(ic) }}</span><span class="grow" style="flex:1;font-weight:550">{{label}}</span><span class="badge accent plain">{{n}}</span></a>{% endfor %}</div>{% endif %}
+<div class="banner info mb-18">{{ ui.icon('calendar') }}<span>{{ _('Current semester') }}: <strong>{{ semester.label if semester else _('Not set') }}</strong>{% if semester %} · {{ {'active':_('Open for grading'),'draft':_c('semester','Draft'),'closed':_c('semester','Closed')}.get(semester.status) }}{% endif %}</span><a class="textlink" href="/academic/semesters">{{ _('Semesters') }}</a></div>
+
+<section class="card mb-18" id="management-summary">
+  <div class="card-head"><h2 class="card-title">{{ _('Management summary') }}</h2></div>
+  <ul class="list">
+    {% for label, n, href, ic in [(_('Teachers awaiting approval'), counts.pending_teachers, '/academic/teachers#pending', 'teacher'),
+                                   (_('Students without a group'), counts.unassigned, '/admin/users?role=student', 'users'),
+                                   (_('Group join requests'), counts.pending_requests, '/academic/groups?tab=requests', 'inbox'),
+                                   (_('Required retakes'), counts.retakes, '/academic/retakes', 'alert'),
+                                   (_('Courses without a schedule'), unscheduled|length, '/academic/schedule', 'clock')] %}
+    <li><span class="dot-icon {{'accent' if n}}">{{ ui.icon(ic) }}</span><div class="grow"><div class="title">{{ label }}</div></div>
+      <span class="badge {{'warn' if n else 'plain muted'}}">{{ n }}</span><a class="btn ghost sm" href="{{ href }}">{{ _('Open') }} {{ ui.icon('chevron') }}</a></li>
+    {% endfor %}
+  </ul>
+  {% if unscheduled %}<div class="card-foot small muted" style="display:block">{{ _('Without a schedule:') }} {% for o in unscheduled[:8] %}<a class="textlink" href="/academic/offering/{{o.id}}">{{o.code}} · {{o.group_code_snapshot or '—'}}</a>{{ ', ' if not loop.last }}{% endfor %}{% if unscheduled|length > 8 %} …{% endif %}</div>{% endif %}
+</section>
+
+<section class="card mb-18" id="academic-analytics">
+  <div class="card-head"><h2 class="card-title">{{ _('Academic analytics') }}</h2><span class="small muted">{{ semester.label if semester else '' }}</span></div>
+  {% if analytics.by_course %}
+  <div class="card-body"><div class="stats four" style="margin:0">
+    <div class="stat"><span class="stat-label">{{ _('Average performance') }}</span><span class="stat-value">{{ analytics.average|pct }}</span><span class="stat-note">{{ _('mean of course averages') }}</span></div>
+    <div class="stat"><span class="stat-label">{{ _('Attendance') }}</span><span class="stat-value">{{ analytics.attendance|pct }}</span><span class="stat-note">{{ _('{present} present · {absent} absent · {excused} excused', present=analytics.att.present, absent=analytics.att.absent, excused=analytics.att.excused) }}</span></div>
+    <div class="stat"><span class="stat-label">{{ _('Students at risk') }}</span><span class="stat-value" {% if analytics.at_risk %}style="color:var(--bad)"{% endif %}>{{ analytics.at_risk }}</span><span class="stat-note">{{ _n('of {n} student', 'of {n} students', analytics.student_total) }}</span></div>
+    <div class="stat"><span class="stat-label">{{ _('Risk distribution') }}</span>
+      <span class="stat-note" style="display:block;line-height:1.7">{{ _('No risk') }}: <strong>{{ analytics.risk.ok }}</strong><br>{{ _('Low grades') }}: <strong>{{ analytics.risk.grade }}</strong><br>{{ _('Absence') }}: <strong>{{ analytics.risk.attendance }}</strong><br>{{ _('Both') }}: <strong>{{ analytics.risk.both }}</strong></span></div>
+  </div></div>
+  {% set subj = {} %}{% for r in analytics.by_course if r.average is not none %}{% set _x = subj.setdefault(r.offering.code, []).append(r.average) %}{% endfor %}
+  {% set bars = [] %}{% for code, vals in subj|dictsort %}{% set _x = bars.append((code, (vals|sum) / (vals|length))) %}{% endfor %}
+  {% if bars %}<div class="chart-wrap">{{ bar_chart(bars, _('Performance by subject'), threshold=60) }}</div>{% endif %}
+  {% else %}{{ ui.empty(_('No active courses in the current semester'), '', 'chart') }}{% endif %}
+</section>
+
 <div class="grid main-side">
   <section class="card">
     <div class="card-head"><h2 class="card-title">{{ _('Course assignments') }}</h2><a class="btn ghost sm" href="/academic/courses">{{ _('All courses') }} {{ ui.icon('chevron') }}</a></div>

@@ -1,0 +1,68 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'assistant' %}{% set page_title = _('AI study assistant') %}
+{% block page %}
+{# The existing assistant card, moved off the Overview unchanged; it gets its own redesigned page later. #}
+<div class="page-head"><div><h1 class="page-title">{{ _('AI study assistant') }}</h1></div></div>
+{% set rec = perf %}
+<form class="filters" method="get" action="/assistant">
+  <div class="field"><label for="a-sem">{{ _('Semester') }}</label>
+    <select id="a-sem" name="semester" class="input" data-autosubmit {{'disabled' if not perf_semesters}}>{% for s in perf_semesters %}<option value="{{s.id}}" {{'selected' if perf_semester and s.id==perf_semester.id}}>{{s.label}}{{' (' ~ _c('semester','current') ~ ')' if s.is_current}}</option>{% else %}<option>{{ _('No semester') }}</option>{% endfor %}</select></div>
+  <noscript><button class="btn">{{ _('Show') }}</button></noscript>
+</form>
+{% if coach_enabled or coach_state %}
+<section class="card mb-18" id="student-coach">
+  <div class="card-head"><h2 class="card-title">{{ _('AI study assistant') }}</h2></div>
+  <div class="card-body">
+    {# Status of the last request first; a previous answer (same student and semester) stays visible below it. #}
+    {% if coach_state=='cooldown' %}
+      <p role="status">{{ _('Wait one minute before requesting more advice.') }}</p>
+    {% elif coach_state=='busy' %}
+      <p role="status">{{ _('Your previous request is still running. Reload the page in a few seconds.') }}</p>
+    {% elif coach_state=='question' %}
+      <p role="status">{{ _('Enter a question of up to {n} characters.', n=chat_max) }}</p>
+    {% elif coach_state=='unavailable' %}
+      <p role="status">{{ _('The assistant is currently unavailable. You can try again now.') }}</p>
+    {% elif coach_state=='empty' or (not coach_advice and not (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused)) %}
+      <p>{{ _('Advice is available once grades or attendance are recorded.') }}</p>
+    {% endif %}
+    {% if coach_advice %}
+      <p style="white-space:pre-line;overflow-wrap:anywhere">{{ coach_advice }}</p>
+      <ul>{% for title in coach_titles %}<li>{{ _('Course {n}', n=loop.index) }} · {{ title }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if coach_enabled and (rec.graded_subjects or rec.att.present or rec.att.absent or rec.att.excused) %}
+      <p class="small muted">{{ _('The AI receives a grade and attendance summary for the selected semester.') }}</p>
+      <form method="post" action="/dashboard{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}#student-coach">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <button class="btn primary" type="submit">{{ _('What should I improve?') }}</button>
+      </form>
+      {# Chat: this student's questions and answers for the selected semester only. #}
+      {% if chat_turns %}
+      <div class="mt-18" aria-live="polite">
+        {% for t in chat_turns %}
+          <p style="white-space:pre-line;overflow-wrap:anywhere"><strong>{{ _('You:') }}</strong> {{ t.question }}</p>
+          {% if t.status=='succeeded' %}
+            <p style="white-space:pre-line;overflow-wrap:anywhere"><strong>{{ _('Assistant:') }}</strong> {{ t.advice }}</p>
+          {% elif t.status=='pending' %}
+            <p class="small muted">{{ _('The answer is still being prepared. Reload the page in a few seconds.') }}</p>
+          {% else %}
+            <p class="small muted">{{ _('Not answered. The question is below; send it again.') }}</p>
+          {% endif %}
+        {% endfor %}
+        {% if chat_titles %}<ul class="small muted">{% for title in chat_titles %}<li>{{ _('Course {n}', n=loop.index) }} · {{ title }}</li>{% endfor %}</ul>{% endif %}
+      </div>
+      {% endif %}
+      <form method="post" action="/dashboard/chat{{ '?semester=%d' % perf_semester.id if perf_semester else '' }}#student-coach" class="form mt-18">
+        <input type="hidden" name="csrf_token" value="{{ csrf }}">
+        <div class="field">
+          <label for="coach-question">{{ _('Ask about your studies this semester') }}</label>
+          <textarea id="coach-question" name="question" rows="3" maxlength="{{ chat_max }}" required
+            placeholder="{{ _('For example: Why is my Mathematics grade provisional?') }}">{{ chat_draft }}</textarea>
+          <span class="small muted">{{ _('Up to {n} characters. Do not include personal details.', n=chat_max) }}</span>
+        </div>
+        <div><button class="btn primary" type="submit">{{ _('Send') }}</button></div>
+      </form>
+    {% endif %}
+  </div>
+</section>
+{% endif %}
+{% endblock %}

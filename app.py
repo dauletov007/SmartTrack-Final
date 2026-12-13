@@ -565,7 +565,7 @@ def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Fo
         req.session.pop('coach_state', None)
     else:
         req.session['coach_state'] = state
-    return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
+    return go('/assistant' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
 
 
 @app.post('/dashboard/chat')
@@ -582,7 +582,7 @@ def student_coach_chat(req: Request, semester: int = 0, csrf_token: str = Form(.
     from academic import overview_data
     text = question.replace('\r\n', '\n').strip()
     if not text or len(text) > student_coach.QUESTION_MAX_CHARS:
-        return render_dashboard(req, u, semester, coach_state='question', chat_draft=text)
+        return render_assistant(req, u, semester, coach_state='question', chat_draft=text)
     key = coach_key(u)
     with db() as c:
         overview = overview_data(c, u, semester)
@@ -598,7 +598,7 @@ def student_coach_chat(req: Request, semester: int = 0, csrf_token: str = Form(.
             history = coach_chat_history(coach_chat_turns(c, u['id'], semester_id))
             state, request_id = reserve_coach_request(c, u['id'], semester_id, titles, text)
     if not request_id:
-        return render_dashboard(req, u, semester, coach_state=state, chat_draft=text)
+        return render_assistant(req, u, semester, coach_state=state, chat_draft=text)
     # The transaction above is committed and its connection closed before the (slow) provider call.
     try:
         answer, outcome = student_coach.chat_reply(summaries, titles, history, text, req.session.get('lang'), key), 'succeeded'
@@ -611,50 +611,55 @@ def student_coach_chat(req: Request, semester: int = 0, csrf_token: str = Form(.
         req.session['coach_state'] = 'unavailable'
     else:
         req.session.pop('coach_state', None)
-    return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
+    return go('/assistant' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
 
 
 @app.get('/dashboard')
-def dashboard(req:Request,semester:int=0):
+def dashboard(req:Request,semester:int=0,child:int=0):
+    """The Overview page: academic performance only (no schedule, no AI card)."""
     u=require(req)
-    return render_dashboard(req,u,semester)
-
-
-def render_dashboard(req, u, semester, coach_state='', chat_draft=''):
-    """The Overview page. coach_state / chat_draft are set when a chat question was not sent (shown, not lost)."""
     if u['role']=='admin':return go('/academic/admin')
     from academic import overview_data
     with db() as c:
         p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
+        overview=overview_data(c,u,semester,child)
+    return view(req,'dashboard',page_title=_('Overview'),profile=p,**overview)
+
+
+@app.get('/assistant')
+def assistant(req:Request,semester:int=0):
+    """The existing AI study assistant card, moved off the Overview unchanged (not in the navigation yet)."""
+    u=require(req,'student')
+    if not coach_key(u) and not req.session.get('coach_state'):
+        return go('/dashboard')     # not available to this student (same rule as the old Overview card)
+    return render_assistant(req,u,semester)
+
+
+def render_assistant(req, u, semester, coach_state='', chat_draft=''):
+    """The AI study assistant page. coach_state / chat_draft are set when a chat question was not sent (shown, not lost)."""
+    from academic import overview_data
+    with db() as c:
         overview=overview_data(c,u,semester)
-        links=[];invites=[];stats={};users=[];events=[]
-        if u['role']=='student':
-            links=c.execute('SELECT u.id,u.full_name,u.email FROM parent_links l JOIN users u ON u.id=l.parent_id WHERE l.student_id=%s',(u['id'],)).fetchall()
-            invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
-        if u['role']=='parent':links=c.execute('SELECT u.id,u.full_name,u.email,p.university FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id WHERE l.parent_id=%s',(u['id'],)).fetchall()
         key = coach_key(u)
         advice, titles, chat_turns, chat_titles = '', [], [], []
-        if u['role'] == 'student':
-            coach_state = req.session.pop('coach_state', '') if not coach_state else coach_state
-            sem = overview.get('perf_semester')
-            result = coach_result(c, req.session.get('coach_request'), u['id'], sem['id'] if sem else None)
-            if result and result['status'] == 'succeeded':
-                advice, titles = result['advice'], json.loads(result['titles'] or '[]')
-            elif result and result['status'] == 'failed' and not coach_state:
-                coach_state = 'unavailable'
-            if key:
-                chat_turns = coach_chat_turns(c, u['id'], sem['id'] if sem else None)
-                answered = [t for t in chat_turns if t['status'] == 'succeeded']
-                chat_titles = json.loads(answered[-1]['titles'] or '[]') if answered else []
-                if not chat_draft and chat_turns and chat_turns[-1]['status'] == 'failed':
-                    chat_draft = chat_turns[-1]['question']     # the unanswered question, ready to send again
-    response = view(req,'dashboard',page_title=_('Overview'),profile=p,links=links,invites=invites,
-                    stats=stats,users=users,events=events,coach_enabled=bool(key),
+        coach_state = req.session.pop('coach_state', '') if not coach_state else coach_state
+        sem = overview.get('perf_semester')
+        result = coach_result(c, req.session.get('coach_request'), u['id'], sem['id'] if sem else None)
+        if result and result['status'] == 'succeeded':
+            advice, titles = result['advice'], json.loads(result['titles'] or '[]')
+        elif result and result['status'] == 'failed' and not coach_state:
+            coach_state = 'unavailable'
+        if key:
+            chat_turns = coach_chat_turns(c, u['id'], sem['id'] if sem else None)
+            answered = [t for t in chat_turns if t['status'] == 'succeeded']
+            chat_titles = json.loads(answered[-1]['titles'] or '[]') if answered else []
+            if not chat_draft and chat_turns and chat_turns[-1]['status'] == 'failed':
+                chat_draft = chat_turns[-1]['question']     # the unanswered question, ready to send again
+    response = view(req,'assistant',page_title=_('AI study assistant'),coach_enabled=bool(key),
                     coach_advice=advice,coach_titles=titles,coach_state=coach_state,
                     chat_turns=chat_turns,chat_titles=chat_titles,chat_draft=chat_draft,
                     chat_max=student_coach.QUESTION_MAX_CHARS,**overview)
-    if u['role'] == 'student':
-        response.headers['Cache-Control'] = 'no-store'
+    response.headers['Cache-Control'] = 'no-store'
     return response
 
 
@@ -758,7 +763,7 @@ def invite(req:Request,csrf_token:str=Form(...)):
 def revoke_invite(req:Request,id:int=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req,'student')
     with db() as c:c.execute('UPDATE invites SET revoked=TRUE WHERE id=%s AND student_id=%s',(id,u['id']))
-    return go('/dashboard')
+    return go('/profile#parents')
 @app.post('/invite/accept')
 def accept_invitation(req: Request, invite_code: str = Form(''), csrf_token: str = Form(...)):
     guard(req, csrf_token)
@@ -776,7 +781,7 @@ def accept_invitation(req: Request, invite_code: str = Form(''), csrf_token: str
                 req.session['academic_notice'] = _('Student linked successfully.')
             else:
                 req.session['academic_notice'] = _('This student is already linked.')
-    return go('/dashboard')
+    return go('/profile#children')
 
 
 @app.post('/unlink')
@@ -786,12 +791,25 @@ def unlink(req:Request,other:int=Form(...),csrf_token:str=Form(...)):
         if u['role']=='student':c.execute('DELETE FROM parent_links WHERE student_id=%s AND parent_id=%s',(u['id'],other))
         elif u['role']=='parent':c.execute('DELETE FROM parent_links WHERE parent_id=%s AND student_id=%s',(u['id'],other))
         else:raise HTTPException(403)
-    return go('/dashboard')
+    return go('/profile#parents' if u['role']=='student' else '/profile#children')
 @app.get('/profile')
 def profile_page(req:Request):
     u=require(req)
-    with db() as c:p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
-    return view(req,'profile',profile=p)
+    from academic import current_group_row, current_semester_row
+    group=None;semester=None;links=[];invites=[]
+    with db() as c:
+        p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
+        if u['role']=='student':
+            group=current_group_row(c,u['id']);semester=current_semester_row(c)
+            links=c.execute('SELECT u.id,u.full_name,u.email,l.linked_at FROM parent_links l JOIN users u ON u.id=l.parent_id WHERE l.student_id=%s ORDER BY u.full_name',(u['id'],)).fetchall()
+            invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
+        elif u['role']=='parent':
+            links=c.execute('''SELECT u.id,u.full_name,u.email,p.university,l.linked_at,
+                (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
+                   WHERE m.student_id=u.id AND m.until_at IS NULL) group_code
+                FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id
+                WHERE l.parent_id=%s AND u.role='student' ORDER BY u.full_name''',(u['id'],)).fetchall()
+    return view(req,'profile',profile=p,group=group,semester=semester,links=links,invites=invites)
 @app.post('/profile')
 def profile_save(req:Request,full_name:str=Form(...),university:str=Form(''),faculty:str=Form(''),major:str=Form(''),study_year:str=Form(''),department:str=Form(''),subjects:str=Form(''),position:str=Form(''),relationship:str=Form(''),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req)
@@ -932,6 +950,8 @@ install_schedule(app,db,view,require,guard,now,audit,go)
 from absence import install_absence
 install_absence(app,db,view,require,guard,now,audit,go)
 tpl.env.globals['dashboard_charts']=dashboard_charts
+from charts import bar_chart as _bar_chart
+tpl.env.globals['bar_chart']=_bar_chart
 
 def check_schema():
     """Warn loudly if `python3 app.py init-db` has not been run after upgrading."""

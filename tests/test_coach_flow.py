@@ -83,8 +83,8 @@ def test_failure_then_immediate_retry_then_success_then_limit(graded_world, monk
     alice = Session('alice@test.io')
 
     location, page = ask(alice, w.sem)                       # 1. provider fails
-    assert location == '/dashboard?semester=%d#student-coach' % w.sem
-    assert 'The assistant is currently unavailable.' in page and 'Overall average' in page
+    assert location == '/assistant?semester=%d#student-coach' % w.sem
+    assert 'The assistant is currently unavailable.' in page and 'What should I improve?' in page
     assert len(provider.calls) == 1
     assert q1('SELECT status FROM student_coach_requests')['status'] == 'failed'
 
@@ -110,14 +110,14 @@ def test_failure_then_immediate_retry_then_success_then_limit(graded_world, monk
     # No transaction or advisory lock was held during either provider call.
     assert all(row['open_tx'] == 0 and row['advisory'] == 0 for row in provider.during_call), provider.during_call
     # The stored result is bound to the student and the semester.
-    assert ADVICE not in Session('bob@test.io').get('/dashboard?semester=%d' % w.sem).text
+    assert ADVICE not in Session('bob@test.io').get('/assistant?semester=%d' % w.sem).text
     assert w.admin.submit('/academic/semester', {'label': 'Spring 2027', 'start_date': '2027-01-10',
                                                  'end_date': '2027-05-30', 'activate': '1'})[3]
     other = ids('semesters')[-1]
     w.assign(w.sub, w.g1, w.t1, semester=other)              # Alice now has a course in a second semester
-    other_page = alice.get('/dashboard?semester=%d' % other).text
+    other_page = alice.get('/assistant?semester=%d' % other).text
     assert 'Spring 2027' in other_page and ADVICE not in other_page
-    assert ADVICE in alice.get('/dashboard?semester=%d' % w.sem).text
+    assert ADVICE in alice.get('/assistant?semester=%d' % w.sem).text
 
 
 def test_limit_expires_after_one_minute(graded_world, monkeypatch):
@@ -229,7 +229,7 @@ def test_students_outside_the_demo_allowlist_never_reach_the_free_api(graded_wor
     monkeypatch.setenv('DEMO_MODE', mode)
     monkeypatch.setenv('DEMO_LOGIN_EMAILS', allowlist)
     alice = Session('alice@test.io')                       # graded, but not an allowlisted demo student here
-    page = alice.get('/dashboard?semester=%d' % w.sem).text
+    page = alice.get('/assistant?semester=%d' % w.sem).text
     assert 'What should I improve?' not in page and 'AI study assistant' not in page
     location, page = ask(alice, w.sem)
     assert 'The assistant is currently unavailable.' in page
@@ -257,7 +257,7 @@ def test_demo_student_request_uses_gemini_free_model(graded_world, monkeypatch):
     monkeypatch.delenv('SMARTTRACK_AI_MODEL', raising=False)
     monkeypatch.setattr(httpx, 'post', provider)
     alice = Session('alice@test.io')
-    assert 'What should I improve?' in alice.get('/dashboard?semester=%d' % w.sem).text
+    assert 'What should I improve?' in alice.get('/assistant?semester=%d' % w.sem).text
     location, page = ask(alice, w.sem)
     assert ADVICE in page and 'Course 1 · Mathematics' in page
     [(url, headers, body)] = seen
@@ -291,7 +291,7 @@ def sent(session, semester, question):
     """Send a question that reaches the provider: POST → 303 → GET of the Overview card."""
     r = chat(session, semester, question)
     assert r.status_code == 303, (r.status_code, r.text[:300])
-    assert r.headers['location'] == '/dashboard?semester=%d#student-coach' % semester
+    assert r.headers['location'] == '/assistant?semester=%d#student-coach' % semester
     page = session.get(r.headers['location'])
     assert page.status_code == 200
     return page.text
@@ -311,7 +311,7 @@ def test_chat_question_and_answer_appear_in_the_card(graded_world, monkeypatch):
     provider = Chat()
     monkeypatch.setattr(httpx, 'post', provider)
     alice = Session('alice@test.io')
-    page = alice.get('/dashboard?semester=%d' % w.sem).text
+    page = alice.get('/assistant?semester=%d' % w.sem).text
     assert 'What should I improve?' in page and 'name="question"' in page and '>Send<' in page
 
     page = sent(alice, w.sem, 'Why is my Mathematics grade provisional?')
@@ -405,12 +405,12 @@ def test_conversation_is_private_to_the_student_and_the_semester(graded_world, m
     monkeypatch.setattr(httpx, 'post', Chat())
     alice, bob = Session('alice@test.io'), Session('bob@test.io')
     sent(alice, w.sem, 'Alice private question')
-    assert 'Alice private question' not in bob.get('/dashboard?semester=%d' % w.sem).text
+    assert 'Alice private question' not in bob.get('/assistant?semester=%d' % w.sem).text
     page = sent(bob, w.sem, 'Bob question')
     assert 'Alice private question' not in page and 'Answer 1' not in page and 'Answer 2' in page
     with app.db() as c:                                     # the same turn under another semester is not shown here
         c.execute('UPDATE student_coach_requests SET semester_id=semester_id+1000 WHERE student_id=%s', (w.s1,))
-    assert 'Alice private question' not in alice.get('/dashboard?semester=%d' % w.sem).text
+    assert 'Alice private question' not in alice.get('/assistant?semester=%d' % w.sem).text
 
 
 @pytest.mark.parametrize('mode, allowlist', [('0', DEMO_STUDENTS), ('1', 'bob@test.io')])
@@ -421,7 +421,7 @@ def test_chat_is_blocked_for_non_demo_students(graded_world, monkeypatch, mode, 
     monkeypatch.setenv('DEMO_MODE', mode)
     monkeypatch.setenv('DEMO_LOGIN_EMAILS', allowlist)
     alice = Session('alice@test.io')
-    assert 'name="question"' not in alice.get('/dashboard?semester=%d' % w.sem).text
+    assert 'name="question"' not in alice.get('/assistant?semester=%d' % w.sem).text
     r = chat(alice, w.sem, 'Why is my Mathematics grade provisional?')
     assert r.status_code == 200 and 'The assistant is currently unavailable.' in r.text
     assert provider.calls == [] and q('SELECT * FROM student_coach_requests') == []

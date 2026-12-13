@@ -309,6 +309,10 @@ def test_students_see_only_their_own_gpa_and_other_roles_see_none(clean):
     for who in ('pat@test.io', 'tom@test.io', 'admin@test.io'):
         s = Session(who)
         assert s.get('/academic/my-grade-history').status_code in (302, 303, 403)
-        assert 'Cumulative GPA' not in s.get('/dashboard').text
+    for who in ('tom@test.io', 'admin@test.io'):
+        assert 'Cumulative GPA' not in Session(who).get('/dashboard').text
+    # The parent Overview shows the GPA of the linked child only (Ada 4.00), never another student's (Ben 1.33).
+    pat = Session('pat@test.io').get('/dashboard?semester=%d' % g.s1).text
+    assert re.search(r'id="gpa-cumulative".*?<span class="stat-value">4\.00</span>', pat, re.S) and 'Ben' not in pat
     parent_page = Session('pat@test.io').get('/academic/parent/%d?tab=grades' % g.ada).text
     assert 'Cumulative GPA' not in parent_page and 'GPA' not in re.sub(r'<[^>]+>', ' ', parent_page).replace('Grade Point', '')

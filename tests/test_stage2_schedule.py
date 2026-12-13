@@ -408,16 +408,18 @@ def test_removing_a_slot_keeps_classes_that_have_attendance(clean):
 
 
 # ======================================================================= schedules for students and teachers
-def test_dashboards_show_today_first_then_the_week(clean):
+def test_schedule_is_on_the_schedule_page_not_the_overview(clean):
     w = W()
     ok(w.slot(w.math1, TODAY.weekday(), '09:00', '10:30', 'A-101', 'lecture'))
     ok(w.slot(w.phys1, (TODAY.weekday() + 1) % 7, '11:00', '12:00', 'B-1', 'lab'))
     ok(w.slot(w.math2, TODAY.weekday(), '13:00', '14:00', 'C-3', 'seminar'))
-    for email, must, mustnot in (('ada@test.io', ('Mathematics', '09:00', '10:30', 'A-101', 'Lecture', 'Physics'), ('C-3', 'Seminar')),
+    for email, must, mustnot in (('ada@test.io', ('Mathematics', '09:00', '10:30', 'A-101', 'Lecture'), ('C-3', 'Seminar')),
                                  ('tom@test.io', ('Mathematics', '09:00', 'A-101', 'Lecture', 'IS-2401'), ('Physics', 'C-3')),
                                  ('cy@test.io', ('Mathematics', '13:00', 'C-3', 'Seminar'), ('A-101', 'B-1'))):
-        page = Session(email).get('/dashboard').text
-        assert page.index('id="today"') < page.index('id="week"'), email
+        s = Session(email)
+        overview = s.get('/dashboard').text                       # the Overview no longer shows classes
+        assert 'id="today"' not in overview and 'id="week"' not in overview and 'id="timetable"' not in overview, email
+        page = s.get('/academic/my-schedule').text                # each person's own classes, as before
         for text in must:
             assert text in page, (email, text)
         for text in mustnot:
