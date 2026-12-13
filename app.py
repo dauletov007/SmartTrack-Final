@@ -53,6 +53,12 @@ def _class_type_label(code):
     label=CLASS_TYPES.get(code)
     return _c('class type',label) if label else (code or '')
 tpl.env.globals['class_type_label']=_class_type_label
+def _festive_logo(today=None):
+    """Seasonal Santa hat on the logo, 1 December - 10 January inclusive (Almaty time, UTC+5). Cosmetic only."""
+    from datetime import timedelta
+    d=today or datetime.now(timezone(timedelta(hours=5))).date()
+    return (d.month==12) or (d.month==1 and d.day<=10)
+tpl.env.globals['festive_logo']=_festive_logo
 def _fmt_time(ts):
     try:return datetime.fromtimestamp(int(ts)).strftime('%Y-%m-%d %H:%M')  # numeric: the same in both languages
     except (TypeError,ValueError,OverflowError,OSError):return '—'

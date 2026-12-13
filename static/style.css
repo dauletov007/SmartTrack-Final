@@ -29,7 +29,8 @@ img,svg{display:block}
 .brand{display:inline-flex;align-items:baseline;font-size:19px;font-weight:750;letter-spacing:-.04em;color:var(--text)}
 .brand span{font-weight:450}
 .brand i{font-style:normal;color:#7E9B2E}
-.brand-mark{width:26px;height:26px;border-radius:7px;background:var(--accent);display:inline-grid;place-items:center;font-size:12px;font-weight:800;letter-spacing:-.04em;margin-right:9px;color:var(--accent-ink);align-self:center}
+.brand-mark{position:relative;width:26px;height:26px;border-radius:7px;background:var(--accent);display:inline-grid;place-items:center;font-size:12px;font-weight:800;letter-spacing:-.04em;margin-right:9px;color:var(--accent-ink);align-self:center}
+.brand-hat{position:absolute;left:-8px;top:-10px;width:23px;height:21.5px;transform:rotate(-17deg);transform-origin:60% 85%;filter:drop-shadow(0 1.5px 1.2px rgba(20,24,33,.28));pointer-events:none;overflow:visible}
 
 /* ---------- App shell ---------- */
 .app-shell{display:flex;min-height:100vh}
