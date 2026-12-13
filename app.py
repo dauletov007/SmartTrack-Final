@@ -639,8 +639,8 @@ def assistant_message(req: Request, csrf_token: str = Form(...), message: str = 
     child_id = page['child']['id'] if page['child'] else None
     key = assistant_key(u)
     answer, links, source = None, [], 'local'
-    if assistant.is_homework(text):
-        answer, links = assistant.REFUSAL[lang], []
+    if assistant.is_homework(text) or assistant.is_change_request(text):
+        answer, links = assistant.local_answer(text, u['role'], lang, ui_lang, data, names)   # refusal; never sent to a provider
     elif key and data is not None and assistant.allow_ai_call(u['id']):
         try:
             answer, links = assistant.ask_gemini(key, u['role'], ui_lang, data, names, history, text)

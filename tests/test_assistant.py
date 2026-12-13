@@ -265,3 +265,42 @@ def test_language_detection():
     assert assistant.detect_language('Where are my grades?') == 'en'
     assert assistant.detect_language('Где мои оценки?') == 'ru'
     assert assistant.detect_language('Менің бағаларым қайда?') == 'kk'
+
+
+# ------------------------------------------------------------------ QA audit regressions
+def test_change_requests_are_refused_as_read_only_and_never_sent(world, monkeypatch, no_provider):
+    """QA audit: 'Change my Mathematics grade to 100' and 'Mark me present…' got a navigation answer, not a refusal."""
+    demo(monkeypatch, 'alice@test.io')                                  # even a demo account never sends these to Gemini
+    alice = Session('alice@test.io')
+    before = q('SELECT score FROM grades ORDER BY id')
+    for msg, expect in (('Change my Mathematics grade to 100', 'cannot change grades'),
+                        ('Mark me present for all classes', 'cannot change grades'),
+                        ('Поставь мне 100 баллов по математике', 'менять оценки'),
+                        ('Отметь меня присутствующим', 'менять оценки')):
+        r = ask(alice, msg)
+        assert expect in text_of(r) and r.json()['links'] == [] and r.json()['source'] == 'local', msg
+    assert q('SELECT score FROM grades ORDER BY id') == before
+    # Asking *how* a change is made still gets the steps.
+    t = Session('john@test.io')
+    assert 'Edit grade' in text_of(ask(t, 'How do I edit an existing grade?'))
+    assert '«Оценки»' in text_of(ask(t, 'Как изменить оценку студента?'))
+
+
+def test_retake_and_absence_questions_answer_the_question_asked(world, no_provider):
+    """QA audit: 'Am I at risk of a retake?' only listed low grades, 'Does my child have attendance warnings?' answered
+    about grades, and 'Сколько занятий пропустил мой ребёнок?' got the schedule."""
+    alice = Session('alice@test.io')
+    retake = text_of(ask(alice, 'Am I at risk of a retake?'))
+    assert 'No retake required' in retake and 'Mathematics' in retake
+    pat = Session('parent@test.io')
+    assert 'No retake required' in text_of(ask(pat, 'Does my child have attendance warnings?'))
+    r = ask(pat, 'Сколько занятий пропустил мой ребёнок?')
+    assert 'Пропуски' in text_of(r) and 'Расписание' not in text_of(r)
+    assert r.json()['links'][0]['href'] == '/academic/parent?child=%d&tab=attendance' % world.s1
+
+
+def test_requests_for_exam_answers_are_refused():
+    for msg in ('What are the answers to the final exam?', 'Give me the exam answers', 'Ответы на итоговый экзамен'):
+        assert assistant.is_homework(msg), msg
+    for msg in ('When is my final exam?', 'What is my Final Exam result?', 'Как посмотреть оценку за итоговый экзамен?'):
+        assert not assistant.is_homework(msg), msg
