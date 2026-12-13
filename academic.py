@@ -742,11 +742,21 @@ def offering_stats(c, offerings):
     import performance as perf
     by_course, by_group, low, absent, students = [], {}, [], [], {}
     att = {'present': 0, 'absent': 0, 'excused': 0}
-    for o in offerings:
-        avgs = []
-        roster = perf.offering_roster(c, o['id'])
+    rosters = [(o, perf.offering_roster(c, o['id'])) for o in offerings]
+    # One record per student over all of their listed courses (each course is still computed on its own), instead of
+    # one per student and course: the admin overview otherwise ran thousands of queries with ~200 users.
+    per_student = {}
+    for o, roster in rosters:
         for s in roster:
-            cr = perf.build_record(c, s['id'], [o])['courses'][0]
+            per_student.setdefault(s['id'], []).append(o)
+    records = {}
+    for sid, offs in per_student.items():
+        for cr in perf.build_record(c, sid, offs)['courses']:
+            records[(sid, cr['offering']['id'])] = cr
+    for o, roster in rosters:
+        avgs = []
+        for s in roster:
+            cr = records[(s['id'], o['id'])]
             flags = students.setdefault(s['id'], set())
             for k in att:
                 att[k] += cr['att'][k]

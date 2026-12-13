@@ -20,6 +20,7 @@ from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import KeepTogether, PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
+import gpa as gpa_rules
 import i18n
 from i18n import gettext as _, pgettext as _c
 from performance import fmt_pct
@@ -93,7 +94,13 @@ def build_pdf(report):
     s_body = ParagraphStyle('b', fontName=f['regular'], fontSize=9, leading=12, alignment=TA_LEFT)
     s_muted = ParagraphStyle('m', parent=s_body, textColor=colors.HexColor('#737870'))
 
+    s_cell = ParagraphStyle('c', fontName=f['regular'], fontSize=8.5, leading=10.5)
+    s_head = ParagraphStyle('ch', parent=s_cell, fontName=f['bold'], fontSize=7.5, leading=9.5)
+
     def table(rows, widths=None, header=True):
+        # Wrap text cells so long names or Russian labels break inside their column instead of running off the page.
+        rows = [[Paragraph(esc(c), s_head if header and r == 0 else s_cell) if isinstance(c, str) else c for c in row]
+                for r, row in enumerate(rows)]
         t = Table(rows, colWidths=widths, repeatRows=1 if header else 0, hAlign='LEFT')
         style = [('FONT', (0, 0), (-1, -1), f['regular'], 8.5), ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
                  ('LINEBELOW', (0, 0), (-1, -1), 0.25, colors.HexColor('#E6E8E3')),
@@ -122,7 +129,8 @@ def build_pdf(report):
         if len(rows) == 1:
             story.append(Paragraph(_('No students or courses for this group and period.'), s_muted))
         else:
-            story.append(table(rows))
+            # Fit the ten columns to the landscape page width (265 mm between the margins).
+            story.append(table(rows, widths=[w * doc.width / 265 for w in (32, 40, 20, 25, 20, 22, 28, 27, 22, 29)]))
         if report.get('group_summary'):
             gs = report['group_summary']
             story.append(Spacer(1, 3 * mm))
@@ -159,7 +167,7 @@ def build_pdf(report):
                                  num(a['score']) if a['graded'] else _('Not graded'), num(a['max_score']), fmt_pct(a['pct']),
                                  (num(a['weight']) + '%') if a['counted'] else _('not counted'),
                                  num(a['contribution']) if a['graded'] and a['counted'] else '—'])
-                block.append(table(rows, widths=[50 * mm, 22 * mm, 20 * mm, 18 * mm, 14 * mm, 14 * mm, 16 * mm, 14 * mm]))
+                block.append(table(rows, widths=[w * mm for w in (40, 32, 23, 19, 14, 15, 18, 17)]))
             else:
                 block.append(Paragraph(_('No assessments.'), s_muted))
             if cr['lessons']:
@@ -186,6 +194,12 @@ def build_pdf(report):
     return buf.getvalue()
 
 
+def grade_scale_text():
+    """'A≥95 A-≥90 … FX≥25 F<25', built from the GPA table the grades actually use."""
+    bands = [(floor, letter) for floor, letter, _p in gpa_rules.GRADE_TABLE]
+    return ' '.join('%s≥%s' % (letter, num(floor)) for floor, letter in bands[:-1]) + ' %s<%s' % (bands[-1][1], num(bands[-2][0]))
+
+
 def report_info(report):
     rows = [(_('Report'), _('Group report') if report['kind'] == 'group' else _('Individual student report')),
             (_('Group') if report['kind'] == 'group' else _('Student'), report['subject']),
@@ -193,7 +207,7 @@ def report_info(report):
             (_('Scope'), report['scope']),
             (_('Generated'), report['generated'].strftime('%Y-%m-%d %H:%M')),
             (_('Grading policy'), _('Course grade = Pre-Final 60% + Final Exam 40% (score ÷ max × weight); provisional = '
-                                    'weighted % of graded work; A≥90 B≥80 C≥70 D≥60 E≥50 F<50; Pass ≥50%; warning <60%')),
+                                    'weighted % of graded work; {scale}; Pass ≥50%; warning <60%', scale=grade_scale_text())),
             (_('Absence'), _('Unexcused missed ÷ scheduled contact time × 100 (confirmed schedules); more than 30% = Retake required. Excused and unmarked classes excluded'))]
     return rows
 

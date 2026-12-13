@@ -340,8 +340,8 @@ KNOWLEDGE = [
 # ---------------------------------------------------------------- refusals and intents
 HOMEWORK = re.compile(
     r'(solve|homework|essay|write (me )?(a|an|the|my)? ?(code|program|essay|assignment)|answer (the|this) (exam|quiz|test)|'
-    r'quiz answer|derivative|integral|equation|translate this|реши|решить|решение задач|домашн|сочинени|эссе|напиши (код|программ|эссе|сочинени)|'
-    r'ответ(ы)? на (тест|экзамен)|уравнени|интеграл|производн|есепті шығар|үй тапсырма|шығарып бер|эссе жаз|код жаз)', re.I)
+    r'quiz answer|answers? (to|for) (the |my |this |next )?(final |midterm )?(exam|quiz|test)|exam answers|derivative|integral|equation|translate this|реши|решить|решение задач|домашн|сочинени|эссе|напиши (код|программ|эссе|сочинени)|'
+    r'ответ(ы)? на (тест|экзамен|итоговый)|уравнени|интеграл|производн|есепті шығар|үй тапсырма|шығарып бер|эссе жаз|код жаз)', re.I)
 
 REFUSAL = S('I can help with using SmartTrack, your grades, GPA, schedule and attendance. Solving study tasks is not available.',
             'Я могу помочь с использованием SmartTrack, оценками, GPA, расписанием и посещаемостью. Решение учебных заданий недоступно.',
@@ -355,7 +355,7 @@ DATA_WORDS = {
     'performance': ('performance', 'how am i', 'how is my child', 'doing', 'summary', 'успеваем', 'как дела', 'как учится', 'сводк', 'үлгерім', 'қалай оқып'),
     'gpa': ('gpa', 'средний балл', 'орташа балл'),
     'risk': ('risk', 'attention', 'warning', 'retake', 'fail', 'риск', 'вниман', 'предупрежд', 'пересда', 'повтор', 'қауіп', 'ескерту', 'қайта өт'),
-    'absence': ('absence', 'absent', 'miss', 'пропуск', 'отсутств', 'жіберілген', 'келмеген'),
+    'absence': ('absence', 'absent', 'miss', 'attendance', 'пропуск', 'пропуст', 'пропусти', 'отсутств', 'посещаем', 'жіберілген', 'келмеген', 'қатыс'),
     'missing': ('missing', 'not graded', 'без оцен', 'не выставл', 'невыставл', 'бағасыз'),
     'stats': ('statistic', 'how many', 'total', 'статистик', 'сколько', 'всего', 'қанша', 'статистика'),
     'unassigned': ('no group', 'without a group', 'unassigned', 'без групп', 'топсыз'),
@@ -370,6 +370,27 @@ HOWTO = re.compile(r'(how (do|can|to|should)|where|can i|\bгде\b|как (мн
 
 def is_homework(text):
     return bool(HOMEWORK.search(text))
+
+
+# Requests to change records ("change my grade to 100", "mark me present"). The assistant is read-only; questions about
+# *how* to make a change (HOWTO) are answered with the steps instead.
+CHANGE = re.compile(
+    r'(\b(change|set|raise|increase|edit|update|fix|delete|remove|put)\b.{0,30}\b(grade|mark|score|attendance|absence)s?\b|'
+    r'\bmark (me|him|her|them|all|everyone)\b|\b(give|make) me (an? )?(a|b|c|\d+)\b|'
+    r'(измени|исправь|поставь|поменяй|удали|повысь|отметь|сделай)(те)? (мне |мою |мои |меня |ему |ей )?.{0,20}(оценк|балл|посещаем|присутств|пропуск)|'
+    r'отметь(те)? (меня|всех)|'
+    r'(бағамды|бағаны|қатысуды) (өзгерт|түзет|қой)|мені (белгіле|қатысты деп))', re.I)
+
+READ_ONLY = S('I can only read information: I cannot change grades, attendance or any other records. Grades and attendance are '
+              'recorded and corrected by the course teacher in SmartTrack; contact your teacher if something looks wrong.',
+              'Я могу только показывать информацию: менять оценки, посещаемость или другие записи я не могу. Оценки и посещаемость '
+              'выставляет и исправляет преподаватель курса в SmartTrack; если что-то указано неверно, обратитесь к преподавателю.',
+              'Мен тек ақпаратты көрсете аламын: бағаларды, қатысуды немесе басқа жазбаларды өзгерте алмаймын. Бағалар мен қатысуды '
+              'SmartTrack-та курс оқытушысы қояды және түзетеді; қате болса, оқытушыға хабарласыңыз.')
+
+
+def is_change_request(text):
+    return bool(CHANGE.search(text)) and not HOWTO.search(text)
 
 
 def find_topic(text, role):
@@ -496,6 +517,10 @@ T = {
     'no_risk': S('No academic warnings: no course is below 60% and no absence is above 30%.',
                  'Предупреждений нет: ни один курс не ниже 60%, пропуски нигде не превышают 30%.',
                  'Ескертулер жоқ: барлық курс 60%-дан жоғары, жіберу 30%-дан аспайды.'),
+    'no_retake': S('No retake required: absence is 30% or less in every course (highest: {v}). More than 30% absence would require a retake.',
+                   'Повторное прохождение не требуется: пропуски не превышают 30% ни в одном курсе (максимум: {v}). При пропусках более 30% курс нужно пройти повторно.',
+                   'Қайта өту қажет емес: барлық курста жіберу 30%-дан аспайды (ең жоғары: {v}). 30%-дан көп жіберсе, курсты қайта өту керек.'),
+    'low_head': S('Courses below 60%:', 'Курсы ниже 60%:', '60%-дан төмен курстар:'),
     'risk_head': S('Courses that need attention:', 'Курсы, требующие внимания:', 'Назар аударуды қажет ететін курстар:'),
     'perf_head': S('Academic performance{sem}:', 'Успеваемость{sem}:', 'Үлгерім{sem}:'),
     't_risk_head': S('Students at academic risk in your courses ({n}):', 'Студенты в зоне риска в ваших курсах ({n}):', 'Курстарыңыздағы қауіп тобындағы студенттер ({n}):'),
@@ -533,12 +558,14 @@ def local_answer(text, role, lang, ui_lang, data, names):
     """(answer text, [route keys]) from the knowledge base and the user's own data; never calls a provider."""
     if is_homework(text):
         return REFUSAL[lang], []
+    if is_change_request(text):
+        return READ_ONLY[lang], []
     intent = data_intent(text, role)
     topic = find_topic(text, role)
     if topic and (HOWTO.search(text) or not intent):
         return _steps_text(topic, lang, ui_lang), [topic['link']]
     if intent and data is not None:
-        return _data_text(intent, role, lang, data, names), _data_links(intent, role)
+        return _data_text(intent, role, lang, data, names, text), _data_links(intent, role)
     if topic:
         return _steps_text(topic, lang, ui_lang), [topic['link']]
     topics = [t for t in KNOWLEDGE if role in t['roles']][:6]
@@ -548,7 +575,7 @@ def local_answer(text, role, lang, ui_lang, data, names):
 
 def _data_links(intent, role):
     return {'student': {'absence': ['attendance'], 'gpa': ['grades'], 'risk': ['grades', 'attendance']}.get(intent, ['overview']),
-            'parent': {'absence': ['child_attendance']}.get(intent, ['child_grades']),
+            'parent': {'absence': ['child_attendance'], 'risk': ['child_grades', 'child_attendance']}.get(intent, ['child_grades']),
             'teacher': ['overview', 'courses'], 'admin': {'unassigned': ['admin_groups']}.get(intent, ['admin_overview'])}[role]
 
 
@@ -556,7 +583,11 @@ def _name(tag, names):
     return names.get(tag, tag)
 
 
-def _data_text(intent, role, lang, d, names):
+RETAKE_FOCUS = re.compile(r'(retake|attendance|absence|absent|пересда|повторн|посещаем|пропуск|қайта өт|қатыс|жіберу)', re.I)
+
+
+def _data_text(intent, role, lang, d, names, text=''):
+    text_l = text.lower()
     if role in ('student', 'parent'):
         prov = '' if d['average_is_final'] or d['average_percent'] is None else T['prov'][lang]
         if intent == 'gpa':
@@ -565,6 +596,15 @@ def _data_text(intent, role, lang, d, names):
             lines = [tr('abs', lang, v=_pct(d['absence_percent'])), '']
             lines += ['- ' + tr('course', lang, name=_name(c['course'], names), grade=_pct(c['grade_percent']), p='', abs=_pct(c['absence_percent']))
                       for c in d['courses']]
+            return '\n'.join(lines)
+        if intent == 'risk' and RETAKE_FOCUS.search(text_l):
+            items = [tr('retake', lang, name=_name(c['course'], names), v=_pct(c['absence_percent'])) for c in d['courses']
+                     if c['retake_required_absence_over_30']]
+            lines = [tr('risk_head', lang), ''] + ['- ' + i for i in items] if items else [tr('no_retake', lang, v=_pct(max(
+                (c['absence_percent'] for c in d['courses'] if c['absence_percent'] is not None), default=None)))]
+            low = [tr('low', lang, name=_name(c['course'], names), v=_pct(c['grade_percent'])) for c in d['courses'] if c['low_grade_below_60']]
+            if low:
+                lines += ['', tr('low_head', lang), ''] + ['- ' + i for i in low]
             return '\n'.join(lines)
         if intent == 'risk':
             items = [tr('low', lang, name=_name(c['course'], names), v=_pct(c['grade_percent'])) for c in d['courses'] if c['low_grade_below_60']]

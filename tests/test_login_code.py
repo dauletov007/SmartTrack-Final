@@ -296,6 +296,7 @@ def test_registration_verification_and_password_reset_still_work():
     r = c.post('/reset', data={'email': 'new@test.io', 'code': reset, 'password': 'another-pass-9',
                                'csrf_token': csrf_of(c.get('/reset?email=new@test.io').text)}, follow_redirects=False)
     assert r.status_code == 303 and r.headers['location'] == '/login'
+    assert 'Password changed. Log in with your new password.' in c.get('/login').text   # QA audit: visible confirmation
     with Outbox() as box:                                           # and the new password logs in through the code step
         assert start_login(c, 'new@test.io', 'another-pass-9').headers['location'] == '/login/code'
         assert submit_code(c, box.last_code()).headers['location'] == '/dashboard'

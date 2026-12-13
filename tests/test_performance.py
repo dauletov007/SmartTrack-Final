@@ -139,3 +139,53 @@ def test_reports_build_valid_files_without_database():
     assert pdf.startswith(b'%PDF-') and pdf.rstrip().endswith(b'%%EOF')
     xlsx = reports.build_xlsx(report)
     assert zipfile.is_zipfile(io.BytesIO(xlsx))
+
+
+def _group_report(rec):
+    from datetime import datetime
+    return {'title': 'T', 'kind': 'group', 'subject': 'IS-2401', 'semester': 'Autumn', 'generated': datetime(2026, 9, 3), 'scope': 's',
+            'entries': [({'full_name': 'Алия Очень-Длинная-Фамилия', 'email': 'a@x'}, rec)],
+            'group_summary': {'average': D(80), 'absence': rec['absence'], 'retakes': 0, 'students': [1]}}
+
+
+@pytest.mark.parametrize('lang', ['en', 'ru'])
+def test_report_tables_fit_inside_the_page(monkeypatch, lang):
+    """QA audit: the Russian group PDF's summary table ran past the right page edge."""
+    import i18n
+    import reports
+    from reportlab.lib.units import mm
+    built = []
+
+    class Recording(reports.Table):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            built.append(self)
+    monkeypatch.setattr(reports, 'Table', Recording)
+    off = {'id': 1, 'code': 'MATH101', 'name': 'Математика и очень длинное название предмета', 'group_code_snapshot': 'IS-2401',
+           'label': 'Autumn', 'teacher_name': 'Иван'}
+    rec = perf.summarize([perf.course_record(off, [{'id': 1, 'title': 'Midterm', 'kind': 'quiz', 'category': 'prefinal', 'weight': D(30),
+                                                    'max_score': D(100), 'score': D(64), 'grade_id': 1, 'graded_at': 1790000000,
+                                                    'revisions': 0}],
+                                             [{'lesson_date': date(2026, 9, 2), 'lesson_no': 1, 'status': 'excused'}])])
+    token = i18n.set_language(lang)
+    try:
+        for report, page_width in ((_group_report(rec), 297), (dict(_group_report(rec), kind='student', group_summary=None), 210)):
+            built.clear()
+            assert reports.build_pdf(report).startswith(b'%PDF-')
+            assert built
+            for t in built:
+                assert sum(t._colWidths) <= (page_width - 32) * mm + 0.01, (report['kind'], t._colWidths)
+    finally:
+        i18n.reset_language(token)
+
+
+def test_report_grading_policy_matches_the_gpa_table():
+    """QA audit: the PDF/Excel policy line said A≥90 … E≥50 F<50, which is not the scale grades are given on."""
+    import gpa
+    import reports
+    scale = reports.grade_scale_text()
+    assert scale == 'A≥95 A-≥90 B+≥85 B≥80 B-≥75 C+≥70 C≥65 C-≥60 D+≥55 D≥50 FX≥25 F<25'
+    for floor, letter, _p in gpa.GRADE_TABLE[:-1]:
+        assert gpa.letter_for(floor) == letter and '%s≥%s' % (letter, reports.num(floor)) in scale
+    policy = dict(reports.report_info({'kind': 'group', 'subject': 'x', 'semester': 'x', 'scope': 'x', 'generated': __import__('datetime').datetime(2026, 1, 1)}))['Grading policy']
+    assert scale in policy and 'E≥50' not in policy
