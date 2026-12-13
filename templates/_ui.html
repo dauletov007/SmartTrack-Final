@@ -56,11 +56,12 @@
 {%- set tone = {'active':'ok','open':'ok','approved':'ok','current':'accent','verified':'ok',
                'pending':'warn','pending_approval':'warn','pending_email':'warn','draft':'muted','unverified':'warn',
                'closed':'bad','rejected':'bad','blocked':'bad','archived':'muted','deleted':'muted','none':'muted'}.get(v, 'muted') -%}
-<span class="badge {{tone}}">{{ (label or ({'active':'open','pending_approval':'awaiting approval','pending_email':'email unverified'}.get(v, v)|replace('_',' ')))|capitalize }}</span>
+{#- label: an already translated label from the caller; otherwise the status code is translated here. -#}
+<span class="badge {{tone}}">{{ (label[:1]|upper ~ label[1:]) if label else status_label(v) }}</span>
 {%- endmacro %}
 
 {% macro semester_badge(status_value) -%}
-{{ status(status_value, {'active':'Open','draft':'Draft','closed':'Closed'}.get(status_value, status_value)) }}
+{{ status(status_value, {'active':_c('semester','Open'),'draft':_c('semester','Draft'),'closed':_c('semester','Closed')}.get(status_value, status_value)) }}
 {%- endmacro %}
 
 {% macro empty(title, text='', icon_name='inbox', action=None, action_dialog=None) -%}

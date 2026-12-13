@@ -3,6 +3,8 @@
 The schema migration is additive and repeatable (safe to run `app.py init-db` many times).
 It never drops tables or columns and preserves all US1–9 data and earlier US10–12 data.
 """
+import i18n
+from i18n import gettext as _, ngettext as _n, pgettext as _c, N_
 import csv
 import io
 import re
@@ -372,7 +374,7 @@ def score_value(s, maximum):
             raise ValueError
         return v
     except (InvalidOperation, ValueError, TypeError):
-        raise HTTPException(400, 'Score must be a number between 0 and %s (up to two decimals).' % fmt_num(maximum))
+        raise HTTPException(400, _('Score must be a number between 0 and {maximum} (up to two decimals).', maximum=fmt_num(maximum)))
 
 
 def max_score_value(s):
@@ -383,7 +385,7 @@ def max_score_value(s):
             raise ValueError
         return v
     except (InvalidOperation, ValueError, TypeError):
-        raise HTTPException(400, 'Maximum score must be a number above 0 and at most 10000 (up to two decimals).')
+        raise HTTPException(400, _('Maximum score must be a number above 0 and at most 10000 (up to two decimals).'))
 
 
 def weight_value(s):
@@ -394,7 +396,7 @@ def weight_value(s):
             raise ValueError
         return v
     except (InvalidOperation, ValueError, TypeError):
-        raise HTTPException(400, 'Weight must be a number above 0 and at most 60 (percent of the course grade).')
+        raise HTTPException(400, _('Weight must be a number above 0 and at most 60 (percent of the course grade).'))
 
 
 def fmt_num(v):
@@ -411,13 +413,13 @@ def fmt_num(v):
 
 def read_student_emails(filename, data):
     if len(data) > 1024 * 1024:
-        raise HTTPException(400, 'File must be smaller than 1MB.')
+        raise HTTPException(400, _('File must be smaller than 1MB.'))
     filename = (filename or '').lower()
     if filename.endswith('.csv'):
         try:
             rows = list(csv.reader(io.StringIO(data.decode('utf-8-sig'))))
         except (UnicodeDecodeError, csv.Error):
-            raise HTTPException(400, 'CSV must be UTF-8.')
+            raise HTTPException(400, _('CSV must be UTF-8.'))
         values = [x[0].strip().lower() for x in rows if x and x[0].strip()]
     elif filename.endswith('.xlsx'):
         try:
@@ -449,17 +451,17 @@ def read_student_emails(filename, data):
                     if txt and txt.strip():
                         values.append(txt.strip().lower())
         except (ValueError, KeyError, IndexError, ET.ParseError, zipfile.BadZipFile):
-            raise HTTPException(400, 'Invalid XLSX file.')
+            raise HTTPException(400, _('Invalid XLSX file.'))
     else:
-        raise HTTPException(400, 'Use a CSV or XLSX file with student emails in the first column.')
+        raise HTTPException(400, _('Use a CSV or XLSX file with student emails in the first column.'))
     values = [v for v in values if v not in ('email', 'e-mail', 'student email', 'student_email')]
     if len(values) > 500 or not values:
-        raise HTTPException(400, 'Import 1–500 student emails.')
+        raise HTTPException(400, _('Import 1–500 student emails.'))
     if len(set(values)) != len(values):
-        raise HTTPException(400, 'The file contains duplicate emails. No changes saved.')
+        raise HTTPException(400, _('The file contains duplicate emails. No changes saved.'))
     bad = [v for v in values if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+', v)]
     if bad:
-        raise HTTPException(400, 'Invalid email in file: %s. No changes saved.' % ', '.join(bad[:5]))
+        raise HTTPException(400, _('Invalid email in file: {items}. No changes saved.', items=', '.join(bad[:5])))
     return values
 
 
@@ -471,18 +473,18 @@ def normalize_subject_code(code):
 def subject_form_error(name, code, description):
     """Return a field-specific message instead of a raw invalid-form response."""
     if not 2 <= len(name) <= 120:
-        return 'Subject name must have 2–120 characters.'
+        return _('Subject name must have 2–120 characters.')
     if not re.fullmatch(r'[A-Z0-9_.+\-]{2,32}', code):
-        return 'Code must have 2–32 Latin letters, numbers, spaces, or . _ + - (for example CS101 or MATH-102).'
+        return _('Code must have 2–32 Latin letters, numbers, spaces, or . _ + - (for example CS101 or MATH-102).')
     if len(description) > 2000:
-        return 'Description must be at most 2000 characters.'
+        return _('Description must be at most 2000 characters.')
     return None
 
 
 # ---------------------------------------------------------------------------
 # University calendar and credits
 # ---------------------------------------------------------------------------
-TERMS = {'autumn': 'Autumn', 'spring': 'Spring', 'other': 'Other'}
+TERMS = {'autumn': N_('Autumn'), 'spring': N_('Spring'), 'other': N_('Other')}  # shown with _()
 DEFAULT_TEACHING_WEEKS = 15
 
 
@@ -504,7 +506,7 @@ def _opt_date(text, name):
     try:
         return date.fromisoformat(text)
     except ValueError:
-        raise ValueError('Enter a valid %s.' % name)
+        raise ValueError(name)
 
 
 def semester_calendar(term='', start_date='', teaching_weeks='', exam_start='', exam_end='', end_date='', today=None):
@@ -517,42 +519,43 @@ def semester_calendar(term='', start_date='', teaching_weeks='', exam_start='', 
     """
     term = (term or '').strip().lower()
     if term and term not in TERMS:
-        raise ValueError('Choose Autumn, Spring or Other as the term.')
-    start = _opt_date(start_date, 'start date')
+        raise ValueError(_('Choose Autumn, Spring or Other as the term.'))
+    start = _opt_date(start_date, _('Enter a valid start date.'))
     if start is None:
         if term != 'autumn':
-            raise ValueError('Enter a valid start date.')
+            raise ValueError(_('Enter a valid start date.'))
         start = default_autumn_start(today or date.today())
     weeks_text = str(teaching_weeks or '').strip()
     if weeks_text:
         if not weeks_text.isdigit() or not 1 <= int(weeks_text) <= 30:
-            raise ValueError('Teaching weeks must be a whole number from 1 to 30.')
+            raise ValueError(_('Teaching weeks must be a whole number from 1 to 30.'))
         weeks = int(weeks_text)
     else:
         weeks = DEFAULT_TEACHING_WEEKS if term else None
-    ex_start, ex_end = _opt_date(exam_start, 'exam start date'), _opt_date(exam_end, 'exam end date')
+    ex_start, ex_end = _opt_date(exam_start, _('Enter a valid exam start date.')), _opt_date(exam_end, _('Enter a valid exam end date.'))
     if (ex_start is None) != (ex_end is None):
-        raise ValueError('Enter both the first and the last day of the final exam period, or leave both empty.')
+        raise ValueError(_('Enter both the first and the last day of the final exam period, or leave both empty.'))
     t_end = teaching_end(start, weeks) if weeks else None
     if ex_start:
         if ex_end < ex_start:
-            raise ValueError('The exam period must end on or after it starts.')
+            raise ValueError(_('The exam period must end on or after it starts.'))
         if t_end and ex_start <= t_end:
-            raise ValueError('The final exam period must start after the last teaching day (%s). Exams are not part '
-                             'of the %d teaching weeks.' % (t_end.isoformat(), weeks))
+            raise ValueError(_('The final exam period must start after the last teaching day ({date}). Exams are not part '
+                               'of the {n} teaching weeks.', date=t_end.isoformat(), n=weeks))
         if ex_start < start:
-            raise ValueError('The exam period cannot start before the semester.')
-    end = _opt_date(end_date, 'end date')
+            raise ValueError(_('The exam period cannot start before the semester.'))
+    end = _opt_date(end_date, _('Enter a valid end date.'))
     if end is None:
         end = ex_end or t_end
         if end is None:
-            raise ValueError('Enter the end date, or the number of teaching weeks.')
+            raise ValueError(_('Enter the end date, or the number of teaching weeks.'))
     if end < start:
-        raise ValueError('End date must be on or after the start date.')
+        raise ValueError(_('End date must be on or after the start date.'))
     latest = max(d for d in (start, t_end, ex_end) if d)
     if end < latest:
-        raise ValueError('The semester end date (%s) must be on or after %s (end of %s).' % (
-            end.isoformat(), latest.isoformat(), 'the exam period' if latest == ex_end else 'the teaching weeks'))
+        raise ValueError((_('The semester end date ({end}) must be on or after {latest} (end of the exam period).', end=end.isoformat(), latest=latest.isoformat())
+                          if latest == ex_end else
+                          _('The semester end date ({end}) must be on or after {latest} (end of the teaching weeks).', end=end.isoformat(), latest=latest.isoformat())))
     return {'term': term or None, 'start': start, 'weeks': weeks, 'exam_start': ex_start, 'exam_end': ex_end, 'end': end,
             'teaching_end': t_end}
 
@@ -575,8 +578,9 @@ def _decimal_field(text, label, maximum, places):
             raise ValueError
         return v
     except (InvalidOperation, ValueError):
-        raise ValueError('%s must be a number above 0 and at most %s (up to %d decimal%s), or empty if not known yet.' % (
-            label, maximum, places, '' if places == 1 else 's'))
+        raise ValueError(_n('{label} must be a number above 0 and at most {maximum} (up to {n} decimal), or empty if not known yet.',
+                            '{label} must be a number above 0 and at most {maximum} (up to {n} decimals), or empty if not known yet.',
+                            places, label=_(label), maximum=maximum))
 
 
 def credits_value(text):
@@ -592,15 +596,15 @@ def contact_hours_value(text):
 def writable_reason(o):
     """Why grades/assessments of an offering are read-only, or None when editable."""
     if o.get('semester_status') == 'closed':
-        return 'The semester is closed. Grades are read-only.'
+        return N_('The semester is closed. Grades are read-only.')
     if o.get('semester_status') != 'active':
-        return 'The semester is not open yet. An administrator must open it before grading.'
+        return N_('The semester is not open yet. An administrator must open it before grading.')
     if o.get('status', 'active') != 'active':
-        return 'This course is archived. Grades are read-only.'
+        return N_('This course is archived. Grades are read-only.')
     if o.get('archived_at') is not None:
-        return 'The subject is archived. Grades are read-only.'
+        return N_('The subject is archived. Grades are read-only.')
     if o.get('group_id') is None or o.get('group_deleted_at') is not None:
-        return 'The group of this course was deleted. Grades are read-only.'
+        return N_('The group of this course was deleted. Grades are read-only.')
     return None
 
 
@@ -759,19 +763,19 @@ def install(app, db, view, require, guard, now, audit, go):
     def load_offering(c, oid, lock=False):
         o = c.execute(OFFERING_SQL + (' FOR UPDATE OF o' if lock else ''), (oid,)).fetchone()
         if not o:
-            raise HTTPException(404, 'Course not found')
+            raise HTTPException(404, _('Course not found'))
         return o
 
     def teacher_offering(c, oid, uid, lock=False):
         o = load_offering(c, oid, lock)
         if o['teacher_id'] != uid:
-            raise HTTPException(403, 'Only the teacher currently assigned to this course can do this.')
+            raise HTTPException(403, _('Only the teacher currently assigned to this course can do this.'))
         return o
 
     def ensure_writable(o, back):
         reason = writable_reason(o)
         if reason:
-            raise FormError(409, reason, back)
+            raise FormError(409, _(reason), back)
 
     def roster(c, offering_id):
         import performance as perf
@@ -786,7 +790,7 @@ def install(app, db, view, require, guard, now, audit, go):
         st = c.execute("SELECT id FROM users WHERE id=%s AND role='student' AND NOT blocked", (student_id,)).fetchone()
         grp = c.execute('SELECT group_code FROM academic_groups WHERE id=%s AND deleted_at IS NULL', (group_id,)).fetchone()
         if not st or not grp:
-            raise FormError(400, 'Choose an active student and an existing group.')
+            raise FormError(400, _('Choose an active student and an existing group.'))
         cur = c.execute('SELECT id,group_id FROM group_memberships WHERE student_id=%s AND until_at IS NULL FOR UPDATE',
                         (student_id,)).fetchone()
         if cur and cur['group_id'] == group_id:
@@ -832,7 +836,7 @@ def install(app, db, view, require, guard, now, audit, go):
                     WHERE l.parent_id=%s AND child.role='student' ORDER BY child.full_name''', (u['id'],)).fetchall()
             else:
                 raise HTTPException(403)
-        return view(req, 'academic_home', heading='My Courses', **ctx)
+        return view(req, 'academic_home', heading=_('My Courses'), **ctx)
 
     def parent_grade_revisions(c, student_id, semester_id, subject_id):
         return c.execute("""SELECT r.*,u.full_name editor_name,a.title,a.max_score,sub.code,sub.name,g.id grade_id
@@ -854,7 +858,7 @@ def install(app, db, view, require, guard, now, audit, go):
                               (parent['id'], student_id)).fetchone()
             if not child:
                 # Do not reveal another student's existence or academic records.
-                raise HTTPException(404, 'Linked student not found')
+                raise HTTPException(404, _('Linked student not found'))
             group = c.execute('''SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
                 WHERE m.student_id=%s AND m.until_at IS NULL''', (student_id,)).fetchone()
             semesters = perf.student_semesters(c, student_id)
@@ -904,7 +908,7 @@ def install(app, db, view, require, guard, now, audit, go):
                 WHERE o.status='active' ORDER BY o.id DESC LIMIT 8''').fetchall()
             events = c.execute('''SELECT a.*,u.full_name actor FROM audit a LEFT JOIN users u ON u.id=a.actor_id
                 ORDER BY a.id DESC LIMIT 10''').fetchall()
-        return view(req, 'academic_admin', heading='Overview', section='overview', counts=counts, semester=sem,
+        return view(req, 'academic_admin', heading=_('Overview'), section='overview', counts=counts, semester=sem,
                     offerings=offerings, events=events)
 
     @app.get('/academic/courses')
@@ -946,7 +950,7 @@ def install(app, db, view, require, guard, now, audit, go):
             missing.append('group')
         if not teachers:
             missing.append('approved teacher')
-        return view(req, 'academic_courses', heading='Courses', section='courses', tab=tab if tab in ('courses', 'subjects', 'archived') else 'courses',
+        return view(req, 'academic_courses', heading=_('Courses'), section='courses', tab=tab if tab in ('courses', 'subjects', 'archived') else 'courses',
                     subjects=subjects, subjects_all=subjects_all, groups=groups, semesters=semesters,
                     teachers=teachers, rows=rows, missing=missing,
                     f={'q': q, 'semester': semester, 'group': group, 'teacher': teacher, 'status': status,
@@ -979,12 +983,12 @@ def install(app, db, view, require, guard, now, audit, go):
                 duplicate = c.execute('SELECT id FROM subjects WHERE code=%s AND id<>%s', (code, subject_id)).fetchone()
                 if duplicate:
                     req.session['academic_subject_draft'] = draft
-                    raise FormError(409, 'Subject code %s already exists. Choose a different code or edit the existing subject.' % code,
+                    raise FormError(409, _('Subject code {code} already exists. Choose a different code or edit the existing subject.', code=code),
                                     '/academic/courses')
                 if subject_id:
                     old = c.execute('SELECT credits,contact_hours FROM subjects WHERE id=%s FOR UPDATE', (subject_id,)).fetchone()
                     if not old:
-                        raise FormError(404, 'Subject no longer exists.', '/academic/courses')
+                        raise FormError(404, _('Subject no longer exists.'), '/academic/courses')
                     c.execute('UPDATE subjects SET name=%s,code=%s,description=%s,credits=%s,contact_hours=%s WHERE id=%s',
                               (name, code, description, credit_val, hours_val, subject_id))
                     sid = subject_id
@@ -1000,9 +1004,9 @@ def install(app, db, view, require, guard, now, audit, go):
                 do_audit(c, u, 'subject.updated' if subject_id else 'subject.created', sid, details)
         except UniqueViolation:
             req.session['academic_subject_draft'] = draft
-            raise FormError(409, 'Subject code %s is already in use. Please choose another code.' % code, '/academic/courses')
+            raise FormError(409, _('Subject code {code} is already in use. Please choose another code.', code=code), '/academic/courses')
         req.session.pop('academic_subject_draft', None)
-        notice(req, 'Subject %s saved.' % code)
+        notice(req, _('Subject {code} saved.', code=code))
         return go('/academic/courses')
 
     @app.post('/academic/subject/archive')
@@ -1014,9 +1018,10 @@ def install(app, db, view, require, guard, now, audit, go):
             row = c.execute('UPDATE subjects SET archived_at=%s WHERE id=%s RETURNING id,code',
                             (None if restore_flag else now(), subject_id)).fetchone()
             if not row:
-                raise FormError(404, 'Subject not found.', '/academic/courses')
+                raise FormError(404, _('Subject not found.'), '/academic/courses')
             do_audit(c, u, 'subject.restored' if restore_flag else 'subject.archived', subject_id, row['code'])
-        notice(req, 'Subject %s %s.' % (row['code'], 'restored' if restore_flag else 'archived; its grades stay in history'))
+        notice(req, _('Subject {code} restored.', code=row['code']) if restore_flag else
+               _('Subject {code} archived; its grades stay in history.', code=row['code']))
         return go('/academic/courses')
 
     @app.post('/academic/offering')
@@ -1026,33 +1031,33 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/courses'
         if not subject_id or not semester_id or not group_id or not teacher_id:
-            raise FormError(400, 'Select a subject, semester, group and teacher.', back)
+            raise FormError(400, _('Select a subject, semester, group and teacher.'), back)
         if len(group_id) != len(teacher_id) or len(set(group_id)) != len(group_id) or len(group_id) > 100:
-            raise FormError(400, 'Specify one distinct group and one teacher per assignment.', back)
+            raise FormError(400, _('Specify one distinct group and one teacher per assignment.'), back)
         created = []
         try:
             with db() as c:
                 subject = c.execute('SELECT id,code,name FROM subjects WHERE id=%s AND archived_at IS NULL', (subject_id,)).fetchone()
                 if not subject:
-                    raise FormError(400, 'Choose an active (not archived) subject.', back)
+                    raise FormError(400, _('Choose an active (not archived) subject.'), back)
                 sem = c.execute('SELECT id,label,status FROM semesters WHERE id=%s', (semester_id,)).fetchone()
                 if not sem:
-                    raise FormError(400, 'Choose a semester.', back)
+                    raise FormError(400, _('Choose a semester.'), back)
                 if sem['status'] == 'closed':
-                    raise FormError(409, 'Semester %s is closed. Reopen it or choose another semester.' % sem['label'], back)
+                    raise FormError(409, _('Semester {semester} is closed. Reopen it or choose another semester.', semester=sem['label']), back)
                 for gid, tid in zip(group_id, teacher_id):
                     grp = c.execute('SELECT id,group_code FROM academic_groups WHERE id=%s AND deleted_at IS NULL', (gid,)).fetchone()
                     t = c.execute(APPROVED_TEACHER_SQL, (tid,)).fetchone()
                     if not grp:
-                        raise FormError(400, 'Choose an existing group.', back)
+                        raise FormError(400, _('Choose an existing group.'), back)
                     if not t:
-                        raise FormError(400, 'Choose an approved teacher.', back)
+                        raise FormError(400, _('Choose an approved teacher.'), back)
                     dup = c.execute('SELECT id,status FROM course_offerings WHERE subject_id=%s AND semester_id=%s AND group_id=%s',
                                     (subject_id, semester_id, gid)).fetchone()
                     if dup:
-                        extra = ' (it is archived — restore it from the list instead)' if dup['status'] == 'archived' else ''
-                        raise FormError(409, 'Course already exists: %s is already assigned to %s in %s%s.' % (
-                            subject['code'], grp['group_code'], sem['label'], extra), back)
+                        if dup['status'] == 'archived':
+                            raise FormError(409, _('Course already exists: {code} is already assigned to {group} in {semester} (it is archived — restore it from the list instead).', code=subject['code'], group=grp['group_code'], semester=sem['label']), back)
+                        raise FormError(409, _('Course already exists: {code} is already assigned to {group} in {semester}.', code=subject['code'], group=grp['group_code'], semester=sem['label']), back)
                     row = c.execute('''INSERT INTO course_offerings(subject_id,semester_id,group_id,group_code_snapshot,teacher_id,created_at)
                             VALUES(%s,%s,%s,%s,%s,%s) RETURNING id''',
                                     (subject_id, semester_id, gid, grp['group_code'], tid, now())).fetchone()
@@ -1062,8 +1067,8 @@ def install(app, db, view, require, guard, now, audit, go):
                              '%s / %s / %s / %s' % (subject['code'], grp['group_code'], sem['label'], t['full_name']))
                     created.append('%s → %s (%s)' % (subject['code'], grp['group_code'], t['full_name']))
         except UniqueViolation:
-            raise FormError(409, 'Course already exists for this subject, group and semester.', back)
-        notice(req, 'Course assigned: ' + '; '.join(created) + '.')
+            raise FormError(409, _('Course already exists for this subject, group and semester.'), back)
+        notice(req, _('Course assigned: {items}.', items='; '.join(created)))
         return go('/academic/courses')
 
     @app.post('/academic/offering/teacher')
@@ -1077,20 +1082,20 @@ def install(app, db, view, require, guard, now, audit, go):
                           (offering_id,)).fetchone()
             teacher = c.execute(APPROVED_TEACHER_SQL, (teacher_id,)).fetchone()
             if not o:
-                raise FormError(404, 'Course not found.', back)
+                raise FormError(404, _('Course not found.'), back)
             if not teacher:
-                raise FormError(400, 'Choose an approved teacher.', back)
+                raise FormError(400, _('Choose an approved teacher.'), back)
             if o['teacher_id'] == teacher_id:
-                raise FormError(409, '%s already teaches this course.' % teacher['full_name'], back)
+                raise FormError(409, _('{name} already teaches this course.', name=teacher['full_name']), back)
             import schedule as sch
             clash = sch.teacher_conflicts(c, offering_id, teacher_id)
             if clash:
-                raise FormError(409, '%s cannot take over this course: %s' % (teacher['full_name'], sch.describe_conflicts(clash)), back)
+                raise FormError(409, _('{name} cannot take over this course: {conflicts}', name=teacher['full_name'], conflicts=sch.describe_conflicts(clash)), back)
             c.execute('UPDATE course_offerings SET teacher_id=%s WHERE id=%s', (teacher_id, offering_id))
             c.execute('''INSERT INTO teacher_assignments_history(offering_id,old_teacher_id,new_teacher_id,changed_by,changed_at,reason)
                 VALUES(%s,%s,%s,%s,%s,%s)''', (offering_id, o['teacher_id'], teacher_id, u['id'], now(), reason.strip()[:300]))
             do_audit(c, u, 'offering.teacher_replaced', offering_id, 'new teacher: %s' % teacher['full_name'])
-        notice(req, 'Teacher replaced. Existing grades are kept; the previous teacher can no longer edit them.')
+        notice(req, _('Teacher replaced. Existing grades are kept; the previous teacher can no longer edit them.'))
         return go(back)
 
     @app.post('/academic/teacher/reassign')
@@ -1100,25 +1105,25 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/teachers'
         if not from_teacher_id or not to_teacher_id or from_teacher_id == to_teacher_id:
-            raise FormError(400, 'Choose two different teachers.', back)
+            raise FormError(400, _('Choose two different teachers.'), back)
         with db() as c:
             teacher = c.execute(APPROVED_TEACHER_SQL, (to_teacher_id,)).fetchone()
             if not teacher:
-                raise FormError(400, 'The new teacher must be approved.', back)
+                raise FormError(400, _('The new teacher must be approved.'), back)
             rows = c.execute('''SELECT o.id FROM course_offerings o JOIN semesters s ON s.id=o.semester_id
                 WHERE o.teacher_id=%s AND o.status='active' AND s.status<>'closed' FOR UPDATE OF o''', (from_teacher_id,)).fetchall()
             if not rows:
-                raise FormError(409, 'That teacher has no active courses to reassign.', back)
+                raise FormError(409, _('That teacher has no active courses to reassign.'), back)
             import schedule as sch
             for r in rows:
                 clash = sch.teacher_conflicts(c, r['id'], to_teacher_id)
                 if clash:
-                    raise FormError(409, '%s cannot take over all courses: %s' % (teacher['full_name'], sch.describe_conflicts(clash)), back)
+                    raise FormError(409, _('{name} cannot take over all courses: {conflicts}', name=teacher['full_name'], conflicts=sch.describe_conflicts(clash)), back)
                 c.execute('UPDATE course_offerings SET teacher_id=%s WHERE id=%s', (to_teacher_id, r['id']))
                 c.execute('''INSERT INTO teacher_assignments_history(offering_id,old_teacher_id,new_teacher_id,changed_by,changed_at,reason)
                     VALUES(%s,%s,%s,%s,%s,'bulk replacement')''', (r['id'], from_teacher_id, to_teacher_id, u['id'], now()))
                 do_audit(c, u, 'offering.teacher_replaced', r['id'], 'new teacher: %s' % teacher['full_name'])
-        notice(req, '%d course(s) reassigned to %s.' % (len(rows), teacher['full_name']))
+        notice(req, _('{n} course(s) reassigned to {name}.', n=len(rows), name=teacher['full_name']))
         return go(back)
 
     @app.post('/academic/offering/status')
@@ -1126,14 +1131,14 @@ def install(app, db, view, require, guard, now, audit, go):
         guard(req, csrf_token)
         u = admin(req)
         if status not in ('active', 'archived'):
-            raise FormError(400, 'Invalid course status.', '/academic/courses')
+            raise FormError(400, _('Invalid course status.'), '/academic/courses')
         with db() as c:
             row = c.execute('UPDATE course_offerings SET status=%s,archived_at=%s WHERE id=%s RETURNING id',
                             (status, now() if status == 'archived' else None, offering_id)).fetchone()
             if not row:
-                raise FormError(404, 'Course not found.', '/academic/courses')
+                raise FormError(404, _('Course not found.'), '/academic/courses')
             do_audit(c, u, 'offering.' + ('archived' if status == 'archived' else 'restored'), offering_id)
-        notice(req, 'Course archived. Its grades remain in history.' if status == 'archived' else 'Course restored.')
+        notice(req, (_('Course archived. Its grades remain in history.') if status == 'archived' else _('Course restored.')))
         return go('/academic/courses')
 
     # ---------------------------------------------------- individual enrollment
@@ -1146,11 +1151,11 @@ def install(app, db, view, require, guard, now, audit, go):
         o = load_offering(c, offering_id, lock=True)
         reason = definable_reason(o)
         if reason:
-            raise FormError(409, reason.replace('Assessments are read-only', 'Students cannot be enrolled'), back)
+            raise FormError(409, _(reason.replace('Assessments are read-only', 'Students cannot be enrolled')), back)
         st = c.execute("SELECT id,full_name FROM users WHERE id=%s AND role='student' AND NOT blocked FOR UPDATE",
                        (student_id,)).fetchone()
         if not st:
-            raise FormError(400, 'Choose an active student.', back)
+            raise FormError(400, _('Choose an active student.'), back)
         course = '%s · %s (%s)' % (o['subject_code'], o['group_code_snapshot'], o['label'])
         same = c.execute('''SELECT e.id,e.offering_id,o.group_code_snapshot FROM course_enrollments e
             JOIN course_offerings o ON o.id=e.offering_id
@@ -1159,16 +1164,14 @@ def install(app, db, view, require, guard, now, audit, go):
         if same and same['offering_id'] == offering_id:
             return 'unchanged', '%s is already enrolled in %s.' % (st['full_name'], course)
         if same:
-            raise FormError(409, '%s is already enrolled in %s for %s (section %s). Withdraw that enrollment first; a '
-                            'student takes a subject only once per semester.' % (
-                                st['full_name'], o['subject_code'], o['label'], same['group_code_snapshot']), back)
+            raise FormError(409, _('{name} is already enrolled in {course} for {semester} (section {group}). Withdraw that enrollment first; a student takes a subject only once per semester.', name=st['full_name'], course=o['subject_code'], semester=o['label'], group=same['group_code_snapshot']), back)
         if perf.on_roster(c, offering_id, student_id):
             return 'unchanged', '%s is already on the roster of %s through group %s.' % (
                 st['full_name'], course, o['group_code_snapshot'])
         import schedule as sch
         clash = sch.student_conflicts(c, student_id, offering_id)
         if clash:
-            raise FormError(409, '%s cannot be enrolled in %s: %s' % (st['full_name'], course, sch.describe_conflicts(clash)), back)
+            raise FormError(409, _('{name} cannot be enrolled in {course}: {conflicts}', name=st['full_name'], course=course, conflicts=sch.describe_conflicts(clash)), back)
         try:
             with c.connection.transaction():  # savepoint: a concurrent duplicate is reported, not raised as a 500
                 row = c.execute('''INSERT INTO course_enrollments(offering_id,student_id,subject_id,semester_id,source,note,
@@ -1190,9 +1193,9 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/offering/%d?tab=students' % offering_id if offering_id else '/academic/courses'
         if not offering_id or not student_id:
-            raise FormError(400, 'Choose a student and a course.', back)
+            raise FormError(400, _('Choose a student and a course.'), back)
         with db() as c:
-            _, message = enroll_student(c, u, offering_id, student_id, back, note=note.strip())
+            _ignored, message = enroll_student(c, u, offering_id, student_id, back, note=note.strip())
         notice(req, message)
         return go(back)
 
@@ -1207,19 +1210,18 @@ def install(app, db, view, require, guard, now, audit, go):
                 JOIN users st ON st.id=e.student_id JOIN course_offerings o ON o.id=e.offering_id
                 JOIN subjects sub ON sub.id=e.subject_id WHERE e.id=%s FOR UPDATE OF e''', (enrollment_id,)).fetchone()
             if not e:
-                raise FormError(404, 'Enrollment not found.', '/academic/courses')
+                raise FormError(404, _('Enrollment not found.'), '/academic/courses')
             back = '/academic/offering/%d?tab=students' % e['offering_id']
             if e['status'] != 'active':
-                notice(req, '%s was already withdrawn from this section.' % e['full_name'])
+                notice(req, _('{name} was already withdrawn from this section.', name=e['full_name']))
                 return go(back)
             o = load_offering(c, e['offering_id'])
             if o['semester_status'] == 'closed':
-                raise FormError(409, 'The semester is closed. Enrollments are kept as recorded.', back)
+                raise FormError(409, _('The semester is closed. Enrollments are kept as recorded.'), back)
             import schedule as sch
             clash = sch.withdraw_conflicts(c, e['student_id'], o)
             if clash:
-                raise FormError(409, '%s cannot return to the section of their own group: %s' % (
-                    e['full_name'], sch.describe_conflicts(clash)), back)
+                raise FormError(409, _('{name} cannot return to the section of their own group: {conflicts}', name=e['full_name'], conflicts=sch.describe_conflicts(clash)), back)
             c.execute("UPDATE course_enrollments SET status='withdrawn',ended_at=%s,ended_by=%s WHERE id=%s",
                       (now(), u['id'], enrollment_id))
             # A retake placement that is withdrawn goes back to "pending" so the admin can place the student again.
@@ -1227,8 +1229,7 @@ def install(app, db, view, require, guard, now, audit, go):
                       "enrolled_by=NULL,enrolled_at=NULL WHERE to_enrollment_id=%s", (enrollment_id,))
             do_audit(c, u, 'enrollment.withdrawn', enrollment_id, '%s from %s · %s' % (e['full_name'], e['code'],
                                                                                     e['group_code_snapshot']))
-        notice(req, '%s withdrawn from %s · %s. Grades and attendance recorded here are kept.' % (
-            e['full_name'], e['code'], e['group_code_snapshot']))
+        notice(req, _('{name} withdrawn from {code} · {group}. Grades and attendance recorded here are kept.', name=e['full_name'], code=e['code'], group=e['group_code_snapshot']))
         return go(back)
 
     # ------------------------------------------------------------ semesters
@@ -1241,7 +1242,7 @@ def install(app, db, view, require, guard, now, audit, go):
             events = c.execute('''SELECT a.*,u.full_name actor FROM audit a LEFT JOIN users u ON u.id=a.actor_id
                 WHERE a.action LIKE 'semester.%%' ORDER BY a.id DESC LIMIT 10''').fetchall()
         rows = [dict(r, cal=calendar_info(r)) for r in rows]
-        return view(req, 'academic_semesters', heading='Semesters', section='semesters', rows=rows, events=events,
+        return view(req, 'academic_semesters', heading=_('Semesters'), section='semesters', rows=rows, events=events,
                     autumn_start=default_autumn_start(date.today()), default_weeks=DEFAULT_TEACHING_WEEKS, terms=TERMS)
 
     def calendar_from_form(back, **fields):
@@ -1250,12 +1251,14 @@ def install(app, db, view, require, guard, now, audit, go):
         except ValueError as e:
             raise FormError(400, str(e), back)
 
-    def calendar_text(cal):
+    def calendar_text(cal, display=False):
+        # The audit log stores the English text; notices show it in the interface language.
+        tr = _ if display else (lambda m, **v: m.format(**v))
         parts = ['%s – %s' % (cal['start'], cal['end'])]
         if cal['weeks']:
-            parts.append('%d teaching weeks to %s' % (cal['weeks'], cal['teaching_end']))
+            parts.append(tr('{n} teaching weeks to {date}', n=cal['weeks'], date=cal['teaching_end']))
         if cal['exam_start']:
-            parts.append('exams %s – %s' % (cal['exam_start'], cal['exam_end']))
+            parts.append(tr('exams {start} – {end}', start=cal['exam_start'], end=cal['exam_end']))
         return ', '.join(parts)
 
     @app.post('/academic/semester')
@@ -1267,13 +1270,13 @@ def install(app, db, view, require, guard, now, audit, go):
         back = '/academic/semesters'
         label = label.strip()
         if not 2 <= len(label) <= 80:
-            raise FormError(400, 'Semester name must have 2–80 characters.', back)
+            raise FormError(400, _('Semester name must have 2–80 characters.'), back)
         cal = calendar_from_form(back, term=term, start_date=start_date, teaching_weeks=teaching_weeks,
                                  exam_start=exam_start, exam_end=exam_end, end_date=end_date)
         try:
             with db() as c:
                 if c.execute('SELECT 1 FROM semesters WHERE lower(label)=lower(%s)', (label,)).fetchone():
-                    raise FormError(409, 'Semester "%s" already exists.' % label, back)
+                    raise FormError(409, _('Semester "{semester}" already exists.', semester=label), back)
                 status = 'active' if activate else 'draft'
                 row = c.execute('''INSERT INTO semesters(label,start_date,end_date,status,term,teaching_weeks,exam_start,exam_end)
                     VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id''',
@@ -1283,8 +1286,9 @@ def install(app, db, view, require, guard, now, audit, go):
                     c.execute('UPDATE semesters SET is_current=TRUE WHERE id=%s', (row['id'],))
                 do_audit(c, u, 'semester.created', row['id'], '%s: %s' % (label, calendar_text(cal)))
         except UniqueViolation:
-            raise FormError(409, 'Semester "%s" already exists.' % label, back)
-        notice(req, 'Semester %s created%s.' % (label, ' and opened' if activate else ' as draft'))
+            raise FormError(409, _('Semester "{semester}" already exists.', semester=label), back)
+        notice(req, _('Semester {semester} created and opened.', semester=label) if activate else
+               _('Semester {semester} created as draft.', semester=label))
         return go(back)
 
     @app.post('/academic/semester/update')
@@ -1297,27 +1301,25 @@ def install(app, db, view, require, guard, now, audit, go):
         back = '/academic/semesters'
         label = label.strip()
         if not 2 <= len(label) <= 80:
-            raise FormError(400, 'Semester name must have 2–80 characters.', back)
+            raise FormError(400, _('Semester name must have 2–80 characters.'), back)
         cal = calendar_from_form(back, term=term, start_date=start_date, teaching_weeks=teaching_weeks,
                                  exam_start=exam_start, exam_end=exam_end, end_date=end_date)
         try:
             with db() as c:
                 s = c.execute('SELECT * FROM semesters WHERE id=%s FOR UPDATE', (semester_id,)).fetchone()
                 if not s:
-                    raise FormError(404, 'Semester not found.', back)
+                    raise FormError(404, _('Semester not found.'), back)
                 if s['status'] == 'closed':
-                    raise FormError(409, '%s is closed. Reopen it before changing its calendar.' % s['label'], back)
+                    raise FormError(409, _('{semester} is closed. Reopen it before changing its calendar.', semester=s['label']), back)
                 if c.execute('SELECT 1 FROM semesters WHERE lower(label)=lower(%s) AND id<>%s', (label, semester_id)).fetchone():
-                    raise FormError(409, 'Semester "%s" already exists.' % label, back)
+                    raise FormError(409, _('Semester "{semester}" already exists.', semester=label), back)
                 # Recorded lessons are never moved or deleted: the new dates must still contain them.
                 outside = c.execute('''SELECT MIN(ss.lesson_date) first, MAX(ss.lesson_date) last, COUNT(*) n
                     FROM attendance_sessions ss JOIN course_offerings o ON o.id=ss.offering_id
                     WHERE o.semester_id=%s AND (ss.lesson_date < %s OR ss.lesson_date > %s)''',
                                     (semester_id, cal['start'], cal['end'])).fetchone()
                 if outside['n']:
-                    raise FormError(409, 'Not saved: %d recorded lesson(s) between %s and %s would fall outside %s – %s. '
-                                    'Choose dates that include them.' % (outside['n'], outside['first'], outside['last'],
-                                                                         cal['start'], cal['end']), back)
+                    raise FormError(409, _('Not saved: {n} recorded lesson(s) between {first} and {last} would fall outside {start} – {end}. Choose dates that include them.', n=outside['n'], first=outside['first'], last=outside['last'], start=cal['start'], end=cal['end']), back)
                 c.execute('''UPDATE semesters SET label=%s,start_date=%s,end_date=%s,term=%s,teaching_weeks=%s,
                     exam_start=%s,exam_end=%s WHERE id=%s''', (label, cal['start'], cal['end'], cal['term'], cal['weeks'],
                                                              cal['exam_start'], cal['exam_end'], semester_id))
@@ -1327,14 +1329,16 @@ def install(app, db, view, require, guard, now, audit, go):
                 moved = None
                 if has_classes:
                     if not cal['weeks']:
-                        raise FormError(409, 'Classes are scheduled in this semester, so the number of teaching weeks is needed.', back)
+                        raise FormError(409, _('Classes are scheduled in this semester, so the number of teaching weeks is needed.'), back)
                     moved = sch.resync_semester(c, semester_id, u['id'], now())
                 do_audit(c, u, 'semester.updated', semester_id, '%s: %s' % (label, calendar_text(cal)))
         except UniqueViolation:
-            raise FormError(409, 'Semester "%s" already exists.' % label, back)
-        notice(req, 'Semester %s saved: %s.%s' % (label, calendar_text(cal), (
-            ' Scheduled classes were realigned (%d updated, %d removed, %d with attendance kept).' % (
-                moved['updated'] + moved['created'], moved['removed'], moved['kept'])) if moved else ''))
+            raise FormError(409, _('Semester "{semester}" already exists.', semester=label), back)
+        text = _('Semester {semester} saved: {cal}.', semester=label, cal=calendar_text(cal, display=True))
+        if moved:
+            text += ' ' + _('Scheduled classes were realigned ({updated} updated, {removed} removed, {kept} with attendance kept).',
+                            updated=moved['updated'] + moved['created'], removed=moved['removed'], kept=moved['kept'])
+        notice(req, text)
         return go(back)
 
     @app.post('/academic/semester/status')
@@ -1344,42 +1348,42 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/semesters'
         if status not in ('active', 'closed', 'current'):
-            raise FormError(400, 'Invalid semester action.', back)
+            raise FormError(400, _('Invalid semester action.'), back)
         recorded = {'retakes': 0}
         with db() as c:
             s = c.execute('SELECT * FROM semesters WHERE id=%s FOR UPDATE', (semester_id,)).fetchone()
             if not s:
-                raise FormError(404, 'Semester not found.', back)
+                raise FormError(404, _('Semester not found.'), back)
             if status == 'current':
                 if s['status'] == 'closed':
-                    raise FormError(409, 'Reopen the semester before making it current.', back)
+                    raise FormError(409, _('Reopen the semester before making it current.'), back)
                 c.execute('UPDATE semesters SET is_current=FALSE WHERE is_current AND id<>%s', (semester_id,))
                 c.execute("UPDATE semesters SET is_current=TRUE,status='active' WHERE id=%s", (semester_id,))
-                action, msg = 'semester.set_current', '%s is now the current semester.'
+                action, msg = 'semester.set_current', N_('{semester} is now the current semester.')
             elif status == 'closed':
                 if s['status'] == 'closed':
-                    raise FormError(409, 'Semester is already closed.', back)
+                    raise FormError(409, _('Semester is already closed.'), back)
                 c.execute("UPDATE semesters SET status='closed',closed_at=%s WHERE id=%s", (now(), semester_id))
                 import absence
                 recorded = absence.record_outcomes(c, semester_id, u['id'], now())
-                action, msg = 'semester.closed', '%s closed. Its grades are now read-only.'
+                action, msg = 'semester.closed', N_('{semester} closed. Its grades are now read-only.')
             else:
                 if s['status'] == 'active':
-                    raise FormError(409, 'Semester is already open.', back)
+                    raise FormError(409, _('Semester is already open.'), back)
                 import absence
                 reason = absence.reopen_blocker(c, semester_id)
                 if reason:
-                    raise FormError(409, reason, back)
+                    raise FormError(409, _(reason), back)
                 absence.supersede_outcomes(c, semester_id, now())
                 c.execute("UPDATE semesters SET status='active',closed_at=NULL WHERE id=%s", (semester_id,))
                 if not current_semester(c):
                     c.execute('UPDATE semesters SET is_current=TRUE WHERE id=%s', (semester_id,))
                 action = 'semester.reopened' if s['status'] == 'closed' else 'semester.opened'
-                msg = '%s reopened. Grade editing is available again.' if s['status'] == 'closed' else '%s opened for grading.'
+                msg = N_('{semester} reopened. Grade editing is available again.') if s['status'] == 'closed' else N_('{semester} opened for grading.')
             do_audit(c, u, action, semester_id, '%s: %s → %s' % (s['label'], s['status'], status))
-        text = msg % s['label']
+        text = _(msg, semester=s['label'])
         if status == 'closed' and recorded['retakes']:
-            text += ' %d retake%s required (see Retakes).' % (recorded['retakes'], '' if recorded['retakes'] == 1 else 's')
+            text += ' ' + _n('{n} retake required (see Retakes).', '{n} retakes required (see Retakes).', recorded['retakes'])
         notice(req, text)
         return go(back)
 
@@ -1409,7 +1413,7 @@ def install(app, db, view, require, guard, now, audit, go):
                 FROM group_memberships m JOIN users u ON u.id=m.student_id WHERE m.until_at IS NOT NULL
                 ORDER BY m.until_at DESC LIMIT 8''').fetchall()
         selected = next((x for x in groups if x['id'] == g), None) if g else None
-        return view(req, 'academic_groups', heading='Groups', section='groups', groups=groups, students=students,
+        return view(req, 'academic_groups', heading=_('Groups'), section='groups', groups=groups, students=students,
                     tab=tab if tab in ('groups', 'requests', 'transfers') else 'groups',
                     members=members, requests=requests, transfers=transfers, selected=selected)
 
@@ -1420,17 +1424,17 @@ def install(app, db, view, require, guard, now, audit, go):
         code = re.sub(r'\s+', '-', group_code.strip().upper())
         back = '/academic/groups'
         if not re.fullmatch(r'[A-Z0-9_-]{2,32}', code):
-            raise FormError(400, 'Group code must have 2–32 Latin letters, numbers, - or _ (for example SE-2401).', back)
+            raise FormError(400, _('Group code must have 2–32 Latin letters, numbers, - or _ (for example SE-2401).'), back)
         try:
             with db() as c:
                 if c.execute('SELECT 1 FROM academic_groups WHERE group_code=%s', (code,)).fetchone():
-                    raise FormError(409, 'Group %s already exists.' % code, back)
+                    raise FormError(409, _('Group {code} already exists.', code=code), back)
                 row = c.execute('INSERT INTO academic_groups(group_code,created_at) VALUES(%s,%s) RETURNING id',
                                 (code, now())).fetchone()
                 do_audit(c, u, 'group.created', row['id'], code)
         except UniqueViolation:
-            raise FormError(409, 'Group %s already exists.' % code, back)
-        notice(req, 'Group %s created.' % code)
+            raise FormError(409, _('Group {code} already exists.', code=code), back)
+        notice(req, _('Group {code} created.', code=code))
         return go('/academic/groups?g=%d' % row['id'])
 
     @app.post('/academic/group/member')
@@ -1439,15 +1443,15 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/groups?g=%d' % group_id if group_id else '/academic/groups'
         if not student_id or not group_id:
-            raise FormError(400, 'Choose a student and a group.', back)
+            raise FormError(400, _('Choose a student and a group.'), back)
         with db() as c:
             result = set_membership(c, student_id, group_id, now())
             if result != 'unchanged':
                 do_audit(c, u, 'group.member_' + result, student_id, 'group #%d' % group_id)
             c.execute("UPDATE group_join_requests SET status='approved',reviewed_by=%s,reviewed_at=%s WHERE student_id=%s AND status='pending'",
                       (u['id'], now(), student_id))
-        notice(req, {'added': 'Student added to the group.', 'transferred': 'Student transferred. Earlier grades are kept.',
-                     'unchanged': 'Student is already in this group.'}[result])
+        notice(req, {'added': _('Student added to the group.'), 'transferred': _('Student transferred. Earlier grades are kept.'),
+                     'unchanged': _('Student is already in this group.')}[result])
         return go(back)
 
     @app.post('/academic/group/member/remove')
@@ -1458,9 +1462,9 @@ def install(app, db, view, require, guard, now, audit, go):
             row = c.execute('UPDATE group_memberships SET until_at=%s WHERE student_id=%s AND until_at IS NULL RETURNING group_id',
                             (now(), student_id)).fetchone()
             if not row:
-                raise FormError(404, 'The student is not in a group.', '/academic/groups')
+                raise FormError(404, _('The student is not in a group.'), '/academic/groups')
             do_audit(c, u, 'group.member_removed', student_id, 'group #%s' % row['group_id'])
-        notice(req, 'Student removed from the group. Their grades are kept.')
+        notice(req, _('Student removed from the group. Their grades are kept.'))
         return go('/academic/groups?g=%s' % row['group_id'])
 
     @app.post('/academic/group/import')
@@ -1469,7 +1473,7 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/groups?g=%d' % group_id if group_id else '/academic/groups'
         if upload is None or not upload.filename:
-            raise FormError(400, 'Choose a CSV or XLSX file.', back)
+            raise FormError(400, _('Choose a CSV or XLSX file.'), back)
         try:
             values = read_student_emails(upload.filename, await upload.read(1024 * 1024 + 1))
         except HTTPException as e:
@@ -1477,20 +1481,18 @@ def install(app, db, view, require, guard, now, audit, go):
         with db() as c:
             g = c.execute('SELECT id,group_code FROM academic_groups WHERE id=%s AND deleted_at IS NULL', (group_id,)).fetchone()
             if not g:
-                raise FormError(404, 'Choose an existing group.', back)
+                raise FormError(404, _('Choose an existing group.'), back)
             students = c.execute("SELECT id,email FROM users WHERE role='student' AND NOT blocked AND email=ANY(%s)",
                                  (values,)).fetchall()
             found = {x['email']: x['id'] for x in students}
             unknown = [v for v in values if v not in found]
             if unknown:
-                raise FormError(400, 'Not registered student accounts: %s%s. No changes saved.' % (
-                    ', '.join(unknown[:5]), ' …' if len(unknown) > 5 else ''), back)
+                raise FormError(400, _('Not registered student accounts: {items}. No changes saved.', items=', '.join(unknown[:5]) + (' …' if len(unknown) > 5 else '')), back)
             stats = {'added': 0, 'transferred': 0, 'unchanged': 0}
             for email in values:
                 stats[set_membership(c, found[email], group_id, now())] += 1
             do_audit(c, u, 'group.bulk_import', group_id, '%(added)d added, %(transferred)d transferred' % stats)
-        notice(req, 'Import into %s: %d added, %d transferred, %d already members.' % (
-            g['group_code'], stats['added'], stats['transferred'], stats['unchanged']))
+        notice(req, _('Import into {group}: {added} added, {transferred} transferred, {unchanged} already members.', group=g['group_code'], added=stats['added'], transferred=stats['transferred'], unchanged=stats['unchanged']))
         return go(back)
 
     @app.post('/academic/group/delete')
@@ -1502,7 +1504,7 @@ def install(app, db, view, require, guard, now, audit, go):
             row = c.execute('SELECT id,group_code FROM academic_groups WHERE id=%s AND deleted_at IS NULL FOR UPDATE',
                             (group_id,)).fetchone()
             if not row:
-                raise FormError(404, 'Group not found.', '/academic/groups')
+                raise FormError(404, _('Group not found.'), '/academic/groups')
             t = now()
             c.execute('UPDATE group_memberships SET until_at=%s WHERE group_id=%s AND until_at IS NULL', (t, group_id))
             c.execute("UPDATE group_join_requests SET status='rejected',reviewed_by=%s,reviewed_at=%s WHERE group_id=%s AND status='pending'",
@@ -1511,7 +1513,7 @@ def install(app, db, view, require, guard, now, audit, go):
             # Free the code for reuse; snapshots keep the original code on memberships and courses.
             c.execute("UPDATE academic_groups SET deleted_at=%s,group_code=group_code||'~deleted-'||id WHERE id=%s", (t, group_id))
             do_audit(c, u, 'group.deleted', group_id, row['group_code'])
-        notice(req, 'Group %s deleted. Its courses were archived; all grades remain in history.' % row['group_code'])
+        notice(req, _('Group {group} deleted. Its courses were archived; all grades remain in history.', group=row['group_code']))
         return go('/academic/groups')
 
     @app.get('/academic/join')
@@ -1534,7 +1536,7 @@ def install(app, db, view, require, guard, now, audit, go):
             classmates = c.execute('''SELECT COUNT(*) n FROM group_memberships m WHERE m.group_id=%s AND m.until_at IS NULL''',
                                    (current['id'] if current else 0,)).fetchone()['n']
             courses = student_courses(c, u['id'])
-        return view(req, 'academic_join', heading='My Group', groups=groups, current=current, pending=pending,
+        return view(req, 'academic_join', heading=_('My Group'), groups=groups, current=current, pending=pending,
                     history=history, requests=requests, classmates=classmates, courses=courses)
 
     @app.post('/academic/group/request')
@@ -1545,15 +1547,15 @@ def install(app, db, view, require, guard, now, audit, go):
         try:
             with db() as c:
                 if c.execute('SELECT id FROM group_memberships WHERE student_id=%s AND until_at IS NULL', (u['id'],)).fetchone():
-                    raise FormError(409, 'You are already in a group. Ask the administrator for a transfer.', back)
+                    raise FormError(409, _('You are already in a group. Ask the administrator for a transfer.'), back)
                 if not c.execute('SELECT id FROM academic_groups WHERE id=%s AND deleted_at IS NULL', (group_id,)).fetchone():
-                    raise FormError(404, 'Choose an existing group.', back)
+                    raise FormError(404, _('Choose an existing group.'), back)
                 if c.execute("SELECT id FROM group_join_requests WHERE student_id=%s AND status='pending'", (u['id'],)).fetchone():
-                    raise FormError(409, 'You already have a pending request.', back)
+                    raise FormError(409, _('You already have a pending request.'), back)
                 c.execute('INSERT INTO group_join_requests(student_id,group_id,created_at) VALUES(%s,%s,%s)', (u['id'], group_id, now()))
         except UniqueViolation:
-            raise FormError(409, 'You already have a pending request.', back)
-        notice(req, 'Request sent. An administrator will review it.')
+            raise FormError(409, _('You already have a pending request.'), back)
+        notice(req, _('Request sent. An administrator will review it.'))
         return go('/academic')
 
     @app.post('/academic/group/requests/review')
@@ -1562,21 +1564,21 @@ def install(app, db, view, require, guard, now, audit, go):
         u = admin(req)
         back = '/academic/groups'
         if decision not in ('approved', 'rejected'):
-            raise FormError(400, 'Choose Approve or Reject.', back)
+            raise FormError(400, _('Choose Approve or Reject.'), back)
         if not ids or len(ids) > 500:
-            raise FormError(400, 'Select at least one request.', back)
+            raise FormError(400, _('Select at least one request.'), back)
         with db() as c:
             rows = c.execute("SELECT id,student_id,group_id FROM group_join_requests WHERE id=ANY(%s) AND status='pending' FOR UPDATE",
                              (list(set(ids)),)).fetchall()
             if len(rows) != len(set(ids)):
-                raise FormError(409, 'Some requests were already processed. Reload and try again.', back)
+                raise FormError(409, _('Some requests were already processed. Reload and try again.'), back)
             for r in rows:
                 if decision == 'approved':
                     set_membership(c, r['student_id'], r['group_id'], now())
                 c.execute('UPDATE group_join_requests SET status=%s,reviewed_by=%s,reviewed_at=%s WHERE id=%s',
                           (decision, u['id'], now(), r['id']))
                 do_audit(c, u, 'group.request_' + decision, r['id'])
-        notice(req, '%d request(s) %s.' % (len(rows), decision))
+        notice(req, _('{n} request(s) approved.', n=len(rows)) if decision == 'approved' else _('{n} request(s) rejected.', n=len(rows)))
         return go(back)
 
     # ------------------------------------------------------------- teachers
@@ -1606,7 +1608,7 @@ def install(app, db, view, require, guard, now, audit, go):
         by_teacher = {}
         for o in courses:
             by_teacher.setdefault(o['teacher_id'], []).append(o)
-        return view(req, 'academic_teachers', heading='Teachers', section='teachers', approved=approved, others=others,
+        return view(req, 'academic_teachers', heading=_('Teachers'), section='teachers', approved=approved, others=others,
                     by_teacher=by_teacher, history=history)
 
     # ---------------------------------------------------- assessments (admin list)
@@ -1633,7 +1635,7 @@ def install(app, db, view, require, guard, now, audit, go):
                 FROM assessments GROUP BY 1""").fetchall()}
             semesters = c.execute('SELECT id,label FROM semesters ORDER BY start_date DESC, id DESC').fetchall()
         counts['all'] = sum(counts.values())
-        return view(req, 'academic_assessments', heading='Assessments', section='assessments', rows=rows,
+        return view(req, 'academic_assessments', heading=_('Assessments'), section='assessments', rows=rows,
                     category=category, counts=counts, semesters=semesters, f={'q': q, 'semester': semester})
 
     # -------------------------------------------------------- student grades
@@ -1643,11 +1645,11 @@ def install(app, db, view, require, guard, now, audit, go):
         import performance as perf
         u = require(req)
         if u['role'] not in ('admin', 'teacher', 'student'):
-            raise HTTPException(403, 'Not permitted')
+            raise HTTPException(403, _('Not permitted'))
         with db() as c:
             o = load_offering(c, offering_id)
             if u['role'] == 'teacher' and o['teacher_id'] != u['id']:
-                raise HTTPException(403, 'Only the teacher currently assigned to this course can open it.')
+                raise HTTPException(403, _('Only the teacher currently assigned to this course can open it.'))
             if u['role'] == 'student':
                 member = on_roster(c, offering_id, u['id']) and o['status'] == 'active'
                 has_grades = c.execute('''SELECT 1 FROM grades g JOIN assessments a ON a.id=g.assessment_id
@@ -1655,7 +1657,7 @@ def install(app, db, view, require, guard, now, audit, go):
                     UNION SELECT 1 FROM attendance_records r JOIN attendance_sessions ss ON ss.id=r.session_id
                     WHERE ss.offering_id=%s AND r.student_id=%s LIMIT 1''', (offering_id, u['id'], offering_id, u['id'])).fetchone()
                 if not member and not has_grades:
-                    raise HTTPException(403, 'You are not enrolled in this course.')
+                    raise HTTPException(403, _('You are not enrolled in this course.'))
                 own = student_course_detail(c, u['id'], [offering_id]).get(offering_id, [])
                 course = perf.build_record(c, u['id'], [dict(o, code=o['subject_code'], name=o['subject_name'])])['courses'][0]
                 return view(req, 'academic_offering', heading=o['subject_name'], offering=o, own=own, staff=False, course=course,
@@ -1753,21 +1755,21 @@ def install(app, db, view, require, guard, now, audit, go):
         """Why the assessment structure of an offering cannot be changed by its teacher, or None.
         Unlike grading, a draft (not yet open) semester is allowed so teachers can prepare the course."""
         if o['semester_status'] == 'closed':
-            return 'The semester is closed. Assessments are read-only.'
+            return N_('The semester is closed. Assessments are read-only.')
         if o['status'] != 'active':
-            return 'This course is archived. Assessments are read-only.'
+            return N_('This course is archived. Assessments are read-only.')
         if o['archived_at'] is not None:
-            return 'The subject is archived. Assessments are read-only.'
+            return N_('The subject is archived. Assessments are read-only.')
         if o['group_id'] is None or o['group_deleted_at'] is not None:
-            return 'The group of this course was deleted. Assessments are read-only.'
+            return N_('The group of this course was deleted. Assessments are read-only.')
         return None
 
     def assessment_fields(title, description, max_score, back):
         title, description = title.strip(), description.strip().replace('\r\n', '\n')
         if not 1 <= len(title) <= 160:
-            raise FormError(400, 'Assessment name must have 1–160 characters.', back)
+            raise FormError(400, _('Assessment name must have 1–160 characters.'), back)
         if len(description) > 2000:
-            raise FormError(400, 'Description must be at most 2000 characters.', back)
+            raise FormError(400, _('Description must be at most 2000 characters.'), back)
         try:
             max_val = max_score_value(max_score)
         except HTTPException as e:
@@ -1785,8 +1787,7 @@ def install(app, db, view, require, guard, now, audit, go):
             AND id<>%s""", (offering_id, exclude_id or 0)).fetchone()['n']
         used = Decimal(str(used))
         if used + w > perf.PREFINAL_WEIGHT:
-            raise FormError(400, 'Pre-Final weights cannot exceed 60%%. Already allocated: %s%%, remaining: %s%%, requested: %s%%.' % (
-                fmt_num(used), fmt_num(perf.PREFINAL_WEIGHT - used), fmt_num(w)), back)
+            raise FormError(400, _('Pre-Final weights cannot exceed 60%. Already allocated: {used}%, remaining: {remaining}%, requested: {w}%.', used=fmt_num(used), remaining=fmt_num(perf.PREFINAL_WEIGHT - used), w=fmt_num(w)), back)
         return w
 
     def tab_url(offering_id, category):
@@ -1808,10 +1809,10 @@ def install(app, db, view, require, guard, now, audit, go):
             with db() as c:
                 o = teacher_offering(c, offering_id, u['id'], lock=True)  # lock serialises the 60 % / one-final checks
                 if definable_reason(o):
-                    raise FormError(409, definable_reason(o), back)
+                    raise FormError(409, _(definable_reason(o)), back)
                 if category == 'final':
                     if c.execute("SELECT 1 FROM assessments WHERE offering_id=%s AND category='final'", (offering_id,)).fetchone():
-                        raise FormError(409, 'This course already has a Final Exam. Edit it instead of creating another one.', back)
+                        raise FormError(409, _('This course already has a Final Exam. Edit it instead of creating another one.'), back)
                     w = perf.FINAL_WEIGHT
                 else:
                     w = prefinal_weight(c, offering_id, weight, None, back)
@@ -1823,10 +1824,10 @@ def install(app, db, view, require, guard, now, audit, go):
                 do_audit(c, u, 'assessment.created', a['id'], '%s (%s, max %s, weight %s%%) in %s %s' % (
                     title, perf.CATEGORY_LABELS[category], fmt_num(max_val), fmt_num(w), o['subject_code'], o['group_code_snapshot']))
         except UniqueViolation:
-            raise FormError(409, 'This course already has a Final Exam. Edit it instead of creating another one.', back)
+            raise FormError(409, _('This course already has a Final Exam. Edit it instead of creating another one.'), back)
         writable = writable_reason(o) is None
-        notice(req, '%s "%s" created.%s' % (perf.CATEGORY_LABELS[category], title,
-                                            ' You can enter grades now.' if writable else ' Grades can be entered once the semester is open.'))
+        notice(req, _('{category} "{title}" created.', category=_(perf.CATEGORY_LABELS[category]), title=title) + ' ' +
+               (_('You can enter grades now.') if writable else _('Grades can be entered once the semester is open.')))
         return go(back_url('/academic/offering/%d' % offering_id, tab='grades', assessment=a['id']) + '#grading'
                   if writable else back)
 
@@ -1843,33 +1844,32 @@ def install(app, db, view, require, guard, now, audit, go):
             with db() as c:
                 a = c.execute('SELECT * FROM assessments WHERE id=%s', (assessment_id,)).fetchone()
                 if not a:
-                    raise HTTPException(404, 'Assessment not found')
+                    raise HTTPException(404, _('Assessment not found'))
                 o = teacher_offering(c, a['offering_id'], u['id'], lock=True)
                 a = c.execute('SELECT * FROM assessments WHERE id=%s FOR UPDATE', (assessment_id,)).fetchone()
                 if not a:
-                    raise FormError(404, 'Assessment no longer exists.', '/academic/offering/%d' % o['id'])
+                    raise FormError(404, _('Assessment no longer exists.'), '/academic/offering/%d' % o['id'])
                 new_cat = a['category'] or category
                 back = tab_url(o['id'], a['category'] or 'prefinal')
                 if definable_reason(o):
-                    raise FormError(409, definable_reason(o), back)
+                    raise FormError(409, _(definable_reason(o)), back)
                 if new_cat not in ('prefinal', 'final'):
-                    raise FormError(400, 'Choose Pre-Final or Final Exam for this assessment.', back)
+                    raise FormError(400, _('Choose Pre-Final or Final Exam for this assessment.'), back)
                 title, description, max_val = assessment_fields(title, description, max_score, back)
                 # A lower maximum must not invalidate saved scores: nothing is clamped or deleted.
                 too_high = c.execute('''SELECT u.full_name,g.score FROM grades g JOIN users u ON u.id=g.student_id
                     WHERE g.assessment_id=%s AND g.score > %s ORDER BY g.score DESC, u.full_name''', (assessment_id, max_val)).fetchall()
                 if too_high:
-                    raise FormError(409, 'Maximum score not changed: %d saved score(s) are above %s (%s). Correct those grades '
-                                    'first or choose a higher maximum.' % (len(too_high), fmt_num(max_val), ', '.join(
+                    raise FormError(409, _('Maximum score not changed: {n} saved score(s) are above {max_val} ({items}). Correct those grades first or choose a higher maximum.', n=len(too_high), max_val=fmt_num(max_val), items=', '.join(
                                         '%s: %s' % (r['full_name'], fmt_num(r['score'])) for r in too_high[:5])), back)
                 if new_cat == 'final':
                     if not a['category'] and c.execute('''SELECT 1 FROM assessments WHERE offering_id=%s AND category='final'
                             AND id<>%s''', (o['id'], assessment_id)).fetchone():
-                        raise FormError(409, 'This course already has a Final Exam. Configure this assessment as Pre-Final.', back)
+                        raise FormError(409, _('This course already has a Final Exam. Configure this assessment as Pre-Final.'), back)
                     w = perf.FINAL_WEIGHT
                 else:
                     w = prefinal_weight(c, o['id'], weight, assessment_id, back)
-                changes = []
+                changes = []   # stored in English (revision history, audit); shown translated via i18n.revision_text
                 for label, old, new in (('Category', perf.CATEGORY_LABELS.get(a['category'], 'not configured'), perf.CATEGORY_LABELS[new_cat]),
                                         ('Name', a['title'], title), ('Max score', fmt_num(a['max_score']), fmt_num(max_val)),
                                         ('Weight', fmt_num(a['weight']) + '%' if a['weight'] is not None else 'none', fmt_num(w) + '%')):
@@ -1878,7 +1878,7 @@ def install(app, db, view, require, guard, now, audit, go):
                 if a['description'] != description:
                     changes.append('Description changed')
                 if not changes:
-                    notice(req, 'No changes to save.')
+                    notice(req, _('No changes to save.'))
                     return go(back)
                 c.execute('''UPDATE assessments SET category=%s,kind=%s,title=%s,description=%s,max_score=%s,weight=%s,
                     updated_at=%s,updated_by=%s WHERE id=%s''', (new_cat, 'exam' if new_cat == 'final' else 'assignment', title,
@@ -1888,26 +1888,27 @@ def install(app, db, view, require, guard, now, audit, go):
                           (assessment_id, u['id'], now(), text))
                 do_audit(c, u, 'assessment.updated', assessment_id, '%s: %s' % (title, text))
         except UniqueViolation:
-            raise FormError(409, 'This course already has a Final Exam.', back)
-        notice(req, '"%s" updated (%s). Results are recalculated automatically.' % (title, text))
+            raise FormError(409, _('This course already has a Final Exam.'), back)
+        notice(req, _('"{title}" updated ({text}). Results are recalculated automatically.', title=title,
+                      text=i18n.revision_text(text)))
         return go(tab_url(o['id'], new_cat))
 
     def deletion_target(c, u, assessment_id, lock=False):
         """Load an assessment for deletion and check permission: admin anywhere, teacher only for their own writable course."""
         a = c.execute('SELECT id,offering_id FROM assessments WHERE id=%s', (assessment_id,)).fetchone()
         if not a:
-            raise HTTPException(404, 'Assessment not found')
+            raise HTTPException(404, _('Assessment not found'))
         o = load_offering(c, a['offering_id'], lock)
         if u['role'] == 'teacher':
             if o['teacher_id'] != u['id']:
-                raise HTTPException(403, 'Only the teacher currently assigned to this course can delete its assessments.')
+                raise HTTPException(403, _('Only the teacher currently assigned to this course can delete its assessments.'))
             if definable_reason(o):
-                raise FormError(409, definable_reason(o), '/academic/offering/%d' % o['id'])
+                raise FormError(409, _(definable_reason(o)), '/academic/offering/%d' % o['id'])
         elif u['role'] != 'admin':
-            raise HTTPException(403, 'Not permitted')
+            raise HTTPException(403, _('Not permitted'))
         a = c.execute('SELECT * FROM assessments WHERE id=%s' + (' FOR UPDATE' if lock else ''), (assessment_id,)).fetchone()
         if not a:
-            raise FormError(404, 'Assessment no longer exists.', '/academic/offering/%d' % o['id'])
+            raise FormError(404, _('Assessment no longer exists.'), '/academic/offering/%d' % o['id'])
         return a, o
 
     def assessment_impact(c, assessment_id):
@@ -1922,17 +1923,16 @@ def install(app, db, view, require, guard, now, audit, go):
         guard(req, csrf_token)
         u = require(req)
         if u['role'] not in ('teacher', 'admin'):
-            raise HTTPException(403, 'Not permitted')
+            raise HTTPException(403, _('Not permitted'))
         with db() as c:
             a, o = deletion_target(c, u, assessment_id, lock=True)
             default_back = tab_url(o['id'], a['category']) if u['role'] == 'teacher' else '/academic/assessments'
             back = next if next.startswith('/academic') and not next.startswith('//') else default_back
             if confirm != 'delete':
-                raise FormError(400, 'Deletion was not confirmed. Nothing was deleted.', back)
+                raise FormError(400, _('Deletion was not confirmed. Nothing was deleted.'), back)
             impact = assessment_impact(c, assessment_id)
             if impact['grades'] != expected_grades:
-                raise FormError(409, '"%s" now has %d grade(s), not %d as shown when you confirmed. Nothing was deleted — '
-                                'review the assessment and confirm again.' % (a['title'], impact['grades'], expected_grades), back)
+                raise FormError(409, _('"{title}" now has {grades} grade(s), not {expected_grades} as shown when you confirmed. Nothing was deleted — review the assessment and confirm again.', title=a['title'], grades=impact['grades'], expected_grades=expected_grades), back)
             c.execute('''DELETE FROM grade_revisions WHERE grade_id IN (SELECT id FROM grades WHERE assessment_id=%s)''',
                       (assessment_id,))
             c.execute('DELETE FROM grades WHERE assessment_id=%s', (assessment_id,))
@@ -1941,8 +1941,10 @@ def install(app, db, view, require, guard, now, audit, go):
             do_audit(c, u, 'assessment.deleted', assessment_id, '%s (%s) in %s %s %s: %d grade(s), %d grade revision(s) deleted' % (
                 a['title'], {'prefinal': 'Pre-Final', 'final': 'Final Exam'}.get(a['category'], 'not configured'),
                 o['subject_code'], o['group_code_snapshot'], o['label'], impact['grades'], impact['grade_revisions']))
-        extra = ' The course has no Final Exam until a new one is created.' if a['category'] == 'final' else ''
-        notice(req, '"%s" and %d grade(s) were permanently deleted.%s' % (a['title'], impact['grades'], extra))
+        text = _('"{title}" and {grades} grade(s) were permanently deleted.', title=a['title'], grades=impact['grades'])
+        if a['category'] == 'final':
+            text += ' ' + _('The course has no Final Exam until a new one is created.')
+        notice(req, text)
         return go(back)
 
     @app.get('/academic/assessment/{assessment_id}')
@@ -1951,13 +1953,13 @@ def install(app, db, view, require, guard, now, audit, go):
         import performance as perf
         u = require(req)
         if u['role'] not in ('teacher', 'admin'):
-            raise HTTPException(403, 'Not permitted')
+            raise HTTPException(403, _('Not permitted'))
         with db() as c:
             a = c.execute(ASSESSMENT_LIST_SQL + ' WHERE a.id=%s', (assessment_id,)).fetchone()
             if not a:
-                raise HTTPException(404, 'Assessment not found')
+                raise HTTPException(404, _('Assessment not found'))
             if u['role'] == 'teacher' and a['teacher_id'] != u['id']:
-                raise HTTPException(403, 'Only the teacher currently assigned to this course can open it.')
+                raise HTTPException(403, _('Only the teacher currently assigned to this course can open it.'))
             o = load_offering(c, a['offering_id'])
             grades = c.execute('''SELECT g.*,st.full_name student_name,st.email,
                 (SELECT COUNT(*) FROM grade_revisions r WHERE r.grade_id=g.id) revisions
@@ -1977,7 +1979,7 @@ def install(app, db, view, require, guard, now, audit, go):
     def grade_context(c, assessment_id, uid, back_default='/academic'):
         a = c.execute('SELECT * FROM assessments WHERE id=%s', (assessment_id,)).fetchone()
         if not a:
-            raise FormError(404, 'Assessment not found.', back_default)
+            raise FormError(404, _('Assessment not found.'), back_default)
         back = back_url('/academic/offering/%d' % a['offering_id'], tab='grades', assessment=a['id'])
         o = teacher_offering(c, a['offering_id'], uid, lock=True)
         ensure_writable(o, back)
@@ -1998,29 +2000,28 @@ def install(app, db, view, require, guard, now, audit, go):
         with db() as c:
             a, o, back = grade_context(c, assessment_id, u['id'])
             if len(student_id) != len(score):
-                raise FormError(400, 'Form is incomplete. Reload the page and try again.', back)
+                raise FormError(400, _('Form is incomplete. Reload the page and try again.'), back)
             names = {s['id']: s['full_name'] for s in roster(c, o['id'])}
             entries, errors = [], []
             for sid, raw in zip(student_id, score):
                 if not str(raw).strip():
                     continue
                 if sid not in names:
-                    raise HTTPException(403, 'Student is not on this course roster.')
+                    raise HTTPException(403, _('Student is not on this course roster.'))
                 try:
                     entries.append((sid, score_value(raw, a['max_score'])))
                 except HTTPException:
                     errors.append('%s: "%s"' % (names[sid], raw))
             if errors:
-                raise FormError(400, 'Not saved. Scores must be numbers from 0 to %s — check %s.' % (
-                    fmt_num(a['max_score']), '; '.join(errors)), back)
+                raise FormError(400, _('Not saved. Scores must be numbers from 0 to {max_score} — check {items}.', max_score=fmt_num(a['max_score']), items='; '.join(errors)), back)
             if not entries:
-                raise FormError(400, 'Enter at least one score.', back)
+                raise FormError(400, _('Enter at least one score.'), back)
             for sid, value in entries:
                 row = insert_grade(c, a, sid, value, u['id'])
                 if not row:
-                    raise FormError(409, '%s already has a grade for this assessment. Use Edit instead. Nothing was saved.' % names[sid], back)
+                    raise FormError(409, _('{name} already has a grade for this assessment. Use Edit instead. Nothing was saved.', name=names[sid]), back)
                 do_audit(c, u, 'grade.created', row['id'], '%s: %s' % (a['title'], value))
-        notice(req, '%d grade(s) saved.' % len(entries))
+        notice(req, _('{n} grade(s) saved.', n=len(entries)))
         return go(back)
 
     @app.post('/academic/grade')
@@ -2031,16 +2032,16 @@ def install(app, db, view, require, guard, now, audit, go):
         with db() as c:
             a, o, back = grade_context(c, assessment_id, u['id'])
             if not on_roster(c, o['id'], student_id):
-                raise HTTPException(403, 'Student is not on this course roster.')
+                raise HTTPException(403, _('Student is not on this course roster.'))
             try:
                 value = score_value(score, a['max_score'])
             except HTTPException as e:
                 raise FormError(400, e.detail, back)
             row = insert_grade(c, a, student_id, value, u['id'])
             if not row:
-                raise FormError(409, 'Grade already exists. Use Edit Grade.', back)
+                raise FormError(409, _('Grade already exists. Use Edit Grade.'), back)
             do_audit(c, u, 'grade.created', row['id'], '%s: %s' % (a['title'], value))
-        notice(req, 'Grade saved.')
+        notice(req, _('Grade saved.'))
         return go(back)
 
     @app.post('/academic/grade/edit')
@@ -2052,30 +2053,29 @@ def install(app, db, view, require, guard, now, audit, go):
             grade = c.execute('''SELECT gr.*,a.offering_id,a.max_score,a.title FROM grades gr
                     JOIN assessments a ON a.id=gr.assessment_id WHERE gr.id=%s FOR UPDATE OF gr''', (grade_id,)).fetchone()
             if not grade:
-                raise HTTPException(404, 'Grade not found')
+                raise HTTPException(404, _('Grade not found'))
             back = back_url('/academic/offering/%d' % grade['offering_id'], tab='grades', assessment=grade['assessment_id'])
             o = teacher_offering(c, grade['offering_id'], u['id'], lock=True)
             ensure_writable(o, back)
             if len(reason) > 500:
-                raise FormError(400, 'Reason must be at most 500 characters.', back)
+                raise FormError(400, _('Reason must be at most 500 characters.'), back)
             if grade['version'] != version:
-                raise FormError(409, 'This grade was changed by someone else (now %s). Review it and try again.' %
-                                fmt_num(grade['score']), back)
+                raise FormError(409, _('This grade was changed by someone else (now {score}). Review it and try again.', score=fmt_num(grade['score'])), back)
             try:
                 value = score_value(score, grade['max_score'])
             except HTTPException as e:
                 raise FormError(400, e.detail, back)
             if value == grade['score']:
-                notice(req, 'Score unchanged.')
+                notice(req, _('Score unchanged.'))
                 return go(back)
             updated = c.execute('''UPDATE grades SET score=%s,version=version+1,updated_at=%s,updated_by=%s
                 WHERE id=%s AND version=%s RETURNING id''', (value, now(), u['id'], grade_id, version)).fetchone()
             if not updated:
-                raise FormError(409, 'This grade was changed by someone else. Reload and try again.', back)
+                raise FormError(409, _('This grade was changed by someone else. Reload and try again.'), back)
             c.execute('INSERT INTO grade_revisions(grade_id,old_score,new_score,editor_id,edited_at,reason) VALUES(%s,%s,%s,%s,%s,%s)',
                       (grade_id, grade['score'], value, u['id'], now(), reason.strip()))
             do_audit(c, u, 'grade.edited', grade_id, '%s → %s' % (fmt_num(grade['score']), fmt_num(value)))
-        notice(req, 'Grade updated from %s to %s.' % (fmt_num(grade['score']), fmt_num(value)))
+        notice(req, _('Grade updated from {old} to {new}.', old=fmt_num(grade['score']), new=fmt_num(value)))
         return go(back)
 
     @app.get('/academic/grade/{grade_id}/history')
@@ -2089,23 +2089,23 @@ def install(app, db, view, require, guard, now, audit, go):
                   JOIN users st ON st.id=gr.student_id LEFT JOIN users cr ON cr.id=gr.created_by WHERE gr.id=%s''',
                           (grade_id,)).fetchone()
             if not g:
-                raise HTTPException(404, 'Grade not found')
+                raise HTTPException(404, _('Grade not found'))
             if u['role'] == 'teacher' and g['teacher_id'] != u['id']:
-                raise HTTPException(403, 'Not permitted')
+                raise HTTPException(403, _('Not permitted'))
             if u['role'] == 'student' and g['student_id'] != u['id']:
-                raise HTTPException(403, 'Not permitted')
+                raise HTTPException(403, _('Not permitted'))
             if u['role'] == 'parent':
                 linked = c.execute('SELECT 1 FROM parent_links WHERE parent_id=%s AND student_id=%s',
                                    (u['id'], g['student_id'])).fetchone()
                 if not linked:
-                    raise HTTPException(404, 'Linked grade not found')
+                    raise HTTPException(404, _('Linked grade not found'))
             if u['role'] not in ('admin', 'student', 'teacher', 'parent'):
                 raise HTTPException(403)
             rows = c.execute('''SELECT r.*,u.full_name editor_name FROM grade_revisions r LEFT JOIN users u ON u.id=r.editor_id
                     WHERE grade_id=%s ORDER BY r.id DESC''', (grade_id,)).fetchall()
         back = ('/academic/parent/%d' % g['student_id'] if u['role'] == 'parent'
                 else '/academic/offering/%d' % g['offering_id'])
-        return view(req, 'academic_history', heading='Grade history', rows=rows, grade=g, grade_id=grade_id, back=back)
+        return view(req, 'academic_history', heading=_('Grade history'), rows=rows, grade=g, grade_id=grade_id, back=back)
 
     # --------------------------------------------------- teacher read-only pages
     @app.get('/academic/teacher/assessments')
@@ -2125,7 +2125,7 @@ def install(app, db, view, require, guard, now, audit, go):
             k = r['category'] or 'unconfigured'
             counts[k] = counts.get(k, 0) + 1
         keep = [r for r in rows if category == 'all' or (r['category'] or 'unconfigured') == category]
-        return view(req, 'teacher_assessments', heading='Assessments', category=category, counts=counts, rows=keep)
+        return view(req, 'teacher_assessments', heading=_('Assessments'), category=category, counts=counts, rows=keep)
 
     @app.get('/academic/teacher/gradebook')
     def teacher_gradebook(req: Request):
@@ -2137,4 +2137,4 @@ def install(app, db, view, require, guard, now, audit, go):
                 FROM grades g JOIN assessments a ON a.id=g.assessment_id JOIN course_offerings o ON o.id=a.offering_id
                 JOIN subjects sub ON sub.id=o.subject_id JOIN users st ON st.id=g.student_id
                 WHERE o.teacher_id=%s ORDER BY g.updated_at DESC, g.id DESC LIMIT 15''', (u['id'],)).fetchall()
-        return view(req, 'teacher_gradebook', heading='Gradebook', courses=courses, recent=recent)
+        return view(req, 'teacher_gradebook', heading=_('Gradebook'), courses=courses, recent=recent)

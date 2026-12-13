@@ -258,6 +258,10 @@ it adds tables, columns and indexes and never drops data. If the code is newer t
 pg_dump -h localhost -U smarttrack_user -d smarttrack_db -F c -f smarttrack_backup.dump
 ```
 
+## Interface language
+
+The EN/RU switch changes only interface text: menus, labels, messages, statuses, dates and report headings. Stored data (names, course and group codes, semester names, assessment titles, comments, letter grades) is shown exactly as entered. Write new interface text in English inside `_('…')` (templates and Python), then add the Russian text to `locales/ru.json`; a missing entry falls back to English, and `tests/test_i18n.py` reports it. Counted text uses `_n('{n} student', '{n} students', n)` with three Russian forms in `ru.json`.
+
 ## Project layout
 
 | Path | Contents |
@@ -268,6 +272,8 @@ pg_dump -h localhost -U smarttrack_user -d smarttrack_db -F c -f smarttrack_back
 | `absence.py` | Absence percentage, Retake rule, semester outcomes and retake placement |
 | `performance.py`, `gpa.py` | Course grades, letters, GPA |
 | `insights.py`, `charts.py`, `reports.py` | Dashboards, alerts, charts, PDF/Excel reports, class comparison |
+| `i18n.py`, `locales/` | English/Russian interface text: `_()`, `_n()` (plurals), `_c()` (context), dates; `locales/ru.json` holds the Russian text |
+| `tools/i18n_extract.py` | Lists every translatable message; `tests/test_i18n.py` fails if one has no Russian text |
 | `templates/`, `static/` | Pages and styles |
 | `tests/` | Automated tests (pytest) |
 | `docs/user-stories/` | The seven user story guides |

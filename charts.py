@@ -5,6 +5,8 @@ line_chart — one or more series over ordered points (e.g. assessment results o
 Each chart also carries an accessible <title>/<desc> and a data-values attribute used by tests.
 """
 from html import escape
+
+from i18n import gettext
 from markupsafe import Markup
 
 from performance import dec, fmt_pct
@@ -46,7 +48,7 @@ def bar_chart(items, title='', threshold=None, unit='%', height=230):
         cx = left + i * slot + slot / 2
         v = dec(value)
         if v is None:
-            parts.append('<text x="%.1f" y="%.1f" font-size="11" fill="%s" text-anchor="middle">N/A</text>' % (cx, top + plot_h - 6, MUTED))
+            parts.append('<text x="%.1f" y="%.1f" font-size="11" fill="%s" text-anchor="middle">%s</text>' % (cx, top + plot_h - 6, MUTED, escape(gettext('N/A'))))
         else:
             vv = max(0.0, min(100.0, float(v)))
             color = BAR_LOW if threshold is not None and v < dec(threshold) else BAR

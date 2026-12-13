@@ -30,8 +30,9 @@ def test_legacy_setup_is_protected():
 
 def test_assignment_form_has_labelled_fields_and_prerequisite_hint():
     html=(Path(app.ROOT)/'templates/academic_courses.html').read_text()
-    for label in ('for="as-subject">Subject','for="as-semester">Semester','for="as-group">Group','for="as-teacher">Teacher',
-                  'name="subject_id"','name="semester_id"','name="group_id"','name="teacher_id"','Assign Course'):
+    for label in ('for="as-subject">{{ _(\'Subject\') }}','for="as-semester">{{ _(\'Semester\') }}','for="as-group">{{ _(\'Group\') }}',
+                  'for="as-teacher">{{ _(\'Teacher\') }}','name="subject_id"','name="semester_id"','name="group_id"','name="teacher_id"',
+                  "_('Assign Course')"):
         assert label in html,label
     assert '{% if missing %}' in html and "'disabled' if missing" in html
 

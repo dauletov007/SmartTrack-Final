@@ -21,6 +21,7 @@ GPA
     guessed: a finalized course without credits makes the affected GPA "incomplete" instead of a number.
 Semester GPA = the counting courses of the selected semester. Cumulative GPA = the counting courses of every semester.
 """
+from i18n import N_
 from decimal import Decimal, ROUND_HALF_UP
 
 ZERO = Decimal('0')
@@ -136,7 +137,7 @@ def gpa_of(rows):
     if not counting:
         return out
     if missing:
-        out.update(status='incomplete', text='Incomplete')
+        out.update(status='incomplete', text=N_('Incomplete'))   # translated where shown
         return out
     credits = sum((r['credits'] for r in counting), ZERO)
     total = sum((r['points'] * r['credits'] for r in counting), ZERO)

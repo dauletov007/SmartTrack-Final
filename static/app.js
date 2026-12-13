@@ -67,7 +67,9 @@
       if (!d) { if (window.confirm(f.getAttribute('data-confirm'))) { f.__confirmed = true; f.submit(); } return; }
       d.querySelector('[data-confirm-text]').textContent = f.getAttribute('data-confirm');
       var ok = d.querySelector('[data-confirm-ok]');
-      ok.textContent = f.getAttribute('data-confirm-label') || 'Confirm';
+      // The default label is rendered by the server in the interface language.
+      if (!ok.hasAttribute('data-default-label')) ok.setAttribute('data-default-label', ok.textContent);
+      ok.textContent = f.getAttribute('data-confirm-label') || ok.getAttribute('data-default-label');
       ok.className = 'btn ' + (f.hasAttribute('data-confirm-safe') ? 'primary' : 'danger-solid');
       pending = f; openDialog(d); return;
     }

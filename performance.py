@@ -33,6 +33,7 @@ Alerts (derived on every request from current data, so they can never be stale):
   * Retake required      = absence strictly above 30 % of a confirmed schedule (replaces the old 80 % attendance warning).
 All arithmetic uses Decimal so boundaries such as 49.99 / 50.00, 59.99 / 60.00 and 79.99 / 80.00 are exact.
 """
+from i18n import N_, gettext as _
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 
@@ -43,7 +44,7 @@ LOW_GRADE_THRESHOLD = Decimal('60')
 LOW_ATTENDANCE_THRESHOLD = Decimal('80')
 PREFINAL_WEIGHT = Decimal('60')
 FINAL_WEIGHT = Decimal('40')
-CATEGORY_LABELS = {'prefinal': 'Pre-Final', 'final': 'Final Exam'}
+CATEGORY_LABELS = {'prefinal': N_('Pre-Final'), 'final': N_('Final Exam')}   # translated where shown
 ATTENDANCE_STATUSES = ('present', 'absent', 'excused')
 HUNDRED = Decimal('100')
 ZERO = Decimal('0')
@@ -163,7 +164,7 @@ def fmt_pct(value):
     """59.987 → '59.99%', 80 → '80%', None → 'N/A'."""
     v = dec(value)
     if v is None:
-        return 'N/A'
+        return _('N/A')
     text = format(v.quantize(Decimal('0.01')), 'f')
     if '.' in text:
         text = text.rstrip('0').rstrip('.')

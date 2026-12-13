@@ -1,21 +1,21 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
-{% set nav_active = 'attendance' %}{% set page_title = 'Attendance' %}
+{% set nav_active = 'attendance' %}{% set page_title = _('Attendance') %}
 {% block page %}
-<div class="page-head"><div><h1 class="page-title">Attendance</h1><p class="page-sub">{{ sem.label if sem else 'No semester yet' }} · Absence = unexcused missed ÷ scheduled contact time. More than 30% means the subject must be retaken. Excused and unmarked classes are not counted.</p></div></div>
+<div class="page-head"><div><h1 class="page-title">{{ _('Attendance') }}</h1><p class="page-sub">{{ sem.label if sem else _('No semester yet') }} {{ _('· Absence = unexcused missed ÷ scheduled contact time. More than 30% means the subject must be retaken. Excused and unmarked classes are not counted.') }}</p></div></div>
 {{ pf.filters('/academic/my-attendance', semesters, sem, subjects, subject) }}
 {% if not rec.courses %}
-<section class="card">{{ ui.empty('No attendance for this selection', 'Your attendance appears once teachers record lessons.' if semesters else 'You are not enrolled in any course yet.', 'check-square') }}</section>
+<section class="card">{{ ui.empty(_('No attendance for this selection'), _('Your attendance appears once teachers record lessons.') if semesters else _('You are not enrolled in any course yet.'), 'check-square') }}</section>
 {% else %}
 {{ pf.attendance_warnings(rec) }}
 <section class="stats four">
-  <div class="stat"><span class="stat-label">{{ ui.icon('check-square') }}Absence</span><span class="stat-value" {% if rec.absence.retake %}style="color:var(--bad)"{% endif %}>{{rec.absence.percent or '—'}}</span><span class="stat-note">{{ rec.absence.hours or rec.absence.label }}</span></div>
-  <div class="stat"><span class="stat-label">Present</span><span class="stat-value">{{rec.att.present}}</span></div>
-  <div class="stat"><span class="stat-label">Absent</span><span class="stat-value">{{rec.att.absent}}</span></div>
-  <div class="stat"><span class="stat-label">Excused</span><span class="stat-value">{{rec.att.excused}}</span><span class="stat-note">not counted</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('check-square') }}{{ _('Absence') }}</span><span class="stat-value" {% if rec.absence.retake %}style="color:var(--bad)"{% endif %}>{{rec.absence.percent or '—'}}</span><span class="stat-note">{{ rec.absence.hours or rec.absence.label }}</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Present') }}</span><span class="stat-value">{{rec.att.present}}</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Absent') }}</span><span class="stat-value">{{rec.att.absent}}</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Excused') }}</span><span class="stat-value">{{rec.att.excused}}</span><span class="stat-note">{{ _('not counted') }}</span></div>
 </section>
 <div class="stack">
-  <section class="card"><div class="card-head"><h2 class="card-title">By subject</h2></div>{{ pf.attendance_summary(rec) }}</section>
-  <section class="card"><div class="card-head"><h2 class="card-title">Lessons</h2></div>{{ pf.attendance_table(rec) }}</section>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ _('By subject') }}</h2></div>{{ pf.attendance_summary(rec) }}</section>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ _('Lessons') }}</h2></div>{{ pf.attendance_table(rec) }}</section>
 </div>
 {% endif %}
 {% endblock %}

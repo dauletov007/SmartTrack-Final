@@ -12,10 +12,14 @@ from fastapi.responses import RedirectResponse, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from psycopg import connect
 from psycopg.rows import dict_row
 
 import student_coach
+import i18n
+from http import HTTPStatus
+from i18n import gettext as _, ngettext as _n, pgettext as _c, N_
 
 ROOT=Path(__file__).resolve().parent
 DATABASE_URL=os.environ.get('DATABASE_URL','')
@@ -26,11 +30,30 @@ if not SECRET:
         fp.write_text(secrets.token_urlsafe(64));fp.chmod(0o600)
     SECRET=fp.read_text().strip()
 app=FastAPI(title='SmartTrack')
+# LanguageMiddleware is added first so that it runs inside SessionMiddleware (it reads the language from the session).
+app.add_middleware(i18n.LanguageMiddleware)
 app.add_middleware(SessionMiddleware,secret_key=SECRET,same_site='lax',https_only=os.environ.get('COOKIE_SECURE')=='1',max_age=60*60*24)
 app.mount('/static',StaticFiles(directory=ROOT/'static'),name='static')
 tpl=Jinja2Templates(directory=str(ROOT/'templates'))
+i18n.install(tpl.env)
+from jinja2 import pass_context
+from urllib.parse import quote
+@pass_context
+def _lang_url(ctx,code):
+    """Link of the EN/RU switch: back to this page with its query string. A page rendered by a POST has no
+    reloadable URL, so the switch then returns to the referring page instead."""
+    req=ctx.get('request')
+    if req is None or req.method!='GET':return '/lang/'+code
+    here=req.url.path+('?'+req.url.query if req.url.query else '')
+    return '/lang/%s?next=%s'%(code,quote(here,safe=''))
+tpl.env.globals['lang_url']=_lang_url
+def _class_type_label(code):
+    from schedule import CLASS_TYPES
+    label=CLASS_TYPES.get(code)
+    return _c('class type',label) if label else (code or '')
+tpl.env.globals['class_type_label']=_class_type_label
 def _fmt_time(ts):
-    try:return datetime.fromtimestamp(int(ts)).strftime('%Y-%m-%d %H:%M')
+    try:return datetime.fromtimestamp(int(ts)).strftime('%Y-%m-%d %H:%M')  # numeric: the same in both languages
     except (TypeError,ValueError,OverflowError,OSError):return '—'
 def _fmt_num(v):
     from academic import fmt_num
@@ -46,7 +69,7 @@ def _fmt_pct(v):
 tpl.env.filters['pct']=_fmt_pct
 def _category(v):
     from performance import CATEGORY_LABELS
-    return CATEGORY_LABELS.get(v,'Not configured')
+    return _(CATEGORY_LABELS.get(v,'Not configured'))
 tpl.env.filters['category']=_category
 logger=logging.getLogger('smarttrack')
 
@@ -176,7 +199,7 @@ def csrf(req):
     if not req.session.get('csrf'):req.session['csrf']=secrets.token_urlsafe(32)
     return req.session['csrf']
 def guard(req,entered):
-    if not entered or not hmac.compare_digest(req.session.get('csrf',''),entered):raise HTTPException(403,'Invalid form token')
+    if not entered or not hmac.compare_digest(req.session.get('csrf',''),entered):raise HTTPException(403,_('Invalid form token'))
 def current(req):
     uid=req.session.get('uid')
     if not uid:return None
@@ -186,7 +209,7 @@ def current(req):
     return u
 
 def view(req,page,**extra):
-    lang=req.session.get('lang','en'); user=current(req)
+    lang=i18n.get_language(); user=current(req)
     error=extra.pop('error','') or req.session.pop('academic_error','')
     notice=extra.pop('notice','') or req.session.pop('academic_notice','')
     draft=req.session.pop('academic_subject_draft',{}) if page=='academic_courses' else {}
@@ -222,18 +245,20 @@ def _safe_back(req,explicit=None):
 def _wants_html(req):
     return 'text/html' in req.headers.get('accept','')
 
-ERROR_TITLES={403:'Access denied',404:'Not found',409:'Action not available',400:'Please check the form'}
+ERROR_TITLES={403:N_('Access denied'),404:N_('Not found'),409:N_('Action not available'),400:N_('Please check the form')}
 
-@app.exception_handler(HTTPException)
-async def friendly_academic_error(req:Request, exc:HTTPException):
+@app.exception_handler(StarletteHTTPException)  # also catches unknown addresses (router 404/405)
+async def friendly_academic_error(req:Request, exc:StarletteHTTPException):
     # Security denials keep their HTTP status. Correctable form problems (400/404/409/422)
     # on academic/admin forms go back to the page with a readable message instead of JSON.
     if req.method=='POST' and (req.url.path.startswith('/academic/') or req.url.path=='/admin/action' or req.url.path.startswith('/admin/users/')) and exc.status_code in (400,404,409,422):
         req.session['academic_error']=str(exc.detail)
         return RedirectResponse(_safe_back(req,getattr(exc,'back',None)),status_code=303)
     if _wants_html(req) and exc.status_code in ERROR_TITLES:
-        login=exc.detail=='Login required'
-        resp=view(req,'message',heading=ERROR_TITLES[exc.status_code],message=str(exc.detail),
+        login=exc.detail==_('Login required')
+        # Bare HTTP errors carry Starlette's English phrase ("Not Found"); show it in the interface language.
+        message=str(exc.detail) if exc.detail!=HTTPStatus(exc.status_code).phrase else _(ERROR_TITLES[exc.status_code])
+        resp=view(req,'message',heading=_(ERROR_TITLES[exc.status_code]),message=message,
                   next_url='/login' if login else ('/academic' if req.session.get('uid') else '/'))
         resp.status_code=exc.status_code
         return resp
@@ -242,29 +267,46 @@ async def friendly_academic_error(req:Request, exc:HTTPException):
 @app.exception_handler(RequestValidationError)
 async def friendly_validation_error(req:Request, exc:RequestValidationError):
     if req.method=='POST' and (req.url.path.startswith('/academic/') or req.url.path=='/admin/action' or req.url.path.startswith('/admin/users/')):
-        req.session['academic_error']='Please fill in all required fields and try again.'
+        req.session['academic_error']=_('Please fill in all required fields and try again.')
         return RedirectResponse(_safe_back(req),status_code=303)
     return await request_validation_exception_handler(req,exc)
 
 def go(path):return RedirectResponse(path,status_code=303)
 def require(req,role=None):
     u=current(req)
-    if not u:raise HTTPException(403,'Login required')
-    if role and u['role']!=role:raise HTTPException(403,'Not permitted')
+    if not u:raise HTTPException(403,_('Login required'))
+    if role and u['role']!=role:raise HTTPException(403,_('Not permitted'))
     return u
 def audit(c,uid,action,target=None,details=''):
     c.execute('INSERT INTO audit(actor_id,action,target_id,created_at,details) VALUES(%s,%s,%s,%s,%s)',(uid,action,target,now(),(details or '')[:500]))
 
 @app.get('/')
 def home(req:Request):return view(req,'home')
+def clear_session(req):
+    """Sign out (or end a session after a password change) but keep the visitor's interface language."""
+    language=req.session.get('lang');req.session.clear()
+    if language in i18n.LANGUAGES:req.session['lang']=language
+
+_LOCAL_PATH=re.compile(r'^/(?![/\\])[^\s\x00-\x1f]*$')
+def local_target(value):
+    """A same-site path with its query string, or None. Rejects absolute, scheme-relative (//, /\\) and odd URLs."""
+    if not value or len(value)>2000:return None
+    parsed=urlparse(value)
+    if parsed.scheme or parsed.netloc or not _LOCAL_PATH.match(value):return None
+    return value
+
 @app.get('/lang/{lang}')
-def setlang(req:Request,lang:str):
-    if lang not in ('en','ru'):raise HTTPException(404)
+def setlang(req:Request,lang:str,next:str=''):
+    """Switch the interface language and return to the same page, query string (tab, semester, filters) included."""
+    if lang not in i18n.LANGUAGES:raise HTTPException(404)
     req.session['lang']=lang
-    from urllib.parse import urlencode, urlparse
-    back=req.headers.get('referer','/')
-    parsed=urlparse(back)
-    return go(parsed.path if parsed.path.startswith('/') and not parsed.path.startswith('//') else '/')
+    target=local_target(next)
+    if not target:
+        referer=urlparse(req.headers.get('referer',''))
+        if referer.netloc in ('',req.url.netloc):
+            target=local_target(referer.path+('?'+referer.query if referer.query else ''))
+    if not target or target.split('?')[0].startswith('/lang/'):target='/'
+    return go(target)
 def email_step(path, email):
     return path + '?' + urlencode({'email': email})
 
@@ -283,13 +325,13 @@ def register_page(req:Request):return view(req,'register')
 def register(req:Request,full_name:str=Form(...),email:str=Form(...),password:str=Form(...),role:str=Form(...),invite_code:str=Form(''),csrf_token:str=Form(...)):
     guard(req,csrf_token);email=email.strip().lower();full_name=full_name.strip()
     if role not in ('student','teacher','parent') or not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) or len(password)<8 or len(full_name)<2:
-        return view(req,'register',error='Please check your name, email, password (8+ characters) and role.')
+        return view(req,'register',error=_('Please check your name, email, password (8+ characters) and role.'))
     with db() as c:
-        if c.execute('SELECT id FROM users WHERE email=%s',(email,)).fetchone():return view(req,'register',error='Email already registered.')
+        if c.execute('SELECT id FROM users WHERE email=%s',(email,)).fetchone():return view(req,'register',error=_('Email already registered.'))
         inv=None
         if role=='parent':
             inv=available_invitation(c, invite_code)
-            if not inv:return view(req,'register',error='Invalid or expired student invitation.')
+            if not inv:return view(req,'register',error=_('Invalid or expired student invitation.'))
         u=c.execute('INSERT INTO users(email,password_hash,full_name,role,teacher_status,created_at) VALUES(%s,%s,%s,%s,%s,%s) RETURNING id',
           (email,pwd_hash(password),full_name,role,'pending_email' if role=='teacher' else 'none',now())).fetchone()
         uid=u['id'];c.execute('INSERT INTO profiles(user_id) VALUES(%s)',(uid,))
@@ -300,7 +342,7 @@ def register(req:Request,full_name:str=Form(...),email:str=Form(...),password:st
     try:send_mail(email,'SmartTrack — email verification',f'Your SmartTrack verification code is: {code}\nValid for 10 minutes. Do not share it.')
     except Exception:
         logger.exception('Registration email delivery failed')
-        return view(req,'message',heading='Account created',message='Email delivery failed. Check the email settings and use Resend code on the verification page.',next_url=email_step('/verify', email))
+        return view(req,'message',heading=_('Account created'),message=_('Email delivery failed. Check the email settings and use Resend code on the verification page.'),next_url=email_step('/verify', email))
     return go(email_step('/verify', email))
 @app.get('/verify')
 def verify_page(req:Request,email:str=''):return view(req,'verify',email=email)
@@ -309,7 +351,7 @@ def verify(req:Request,email:str=Form(...),code:str=Form(...),csrf_token:str=For
     guard(req,csrf_token);email=email.strip().lower()
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE email=%s',(email,)).fetchone()
-        if not u or not use_code(c,u['id'],'email',code):return view(req,'verify',email=email,error='Wrong or expired code. Please try again.')
+        if not u or not use_code(c,u['id'],'email',code):return view(req,'verify',email=email,error=_('Wrong or expired code. Please try again.'))
         c.execute('UPDATE users SET verified=TRUE WHERE id=%s',(u['id'],))
         if u['role']=='teacher':
             approval=issue_code(c,u['id'],'teacher',1440)
@@ -321,7 +363,7 @@ def verify(req:Request,email:str=Form(...),code:str=Form(...),csrf_token:str=For
             try:send_mail(admin,'SmartTrack — teacher approval code',f'TEACHER REQUEST\nName: {u["full_name"]}\nEmail: {email}\nApproval code: {approval}\nValid: 24 hours. Only share with the teacher after checking their identity.')
             except Exception:logger.exception('Admin teacher code email failed')
         return go(email_step('/teacher-approval', email))
-    return view(req,'message',heading='Email confirmed!',message='You may now log in.',next_url='/login')
+    return view(req,'message',heading=_('Email confirmed!'),message=_('You may now log in.'),next_url='/login')
 @app.post('/resend')
 def resend(req:Request,email:str=Form(...),purpose:str=Form('email'),csrf_token:str=Form(...)):
     guard(req,csrf_token);email=email.strip().lower()
@@ -329,13 +371,13 @@ def resend(req:Request,email:str=Form(...),purpose:str=Form('email'),csrf_token:
         u=c.execute('SELECT * FROM users WHERE email=%s',(email,)).fetchone()
         if u and not u['verified'] and purpose=='email':
             recent=c.execute("SELECT created_at FROM codes WHERE user_id=%s AND purpose='email' ORDER BY id DESC LIMIT 1",(u['id'],)).fetchone()
-            if recent and now()-recent['created_at']<60:return view(req,'verify',email=email,error='Wait 60 seconds before requesting another code.')
+            if recent and now()-recent['created_at']<60:return view(req,'verify',email=email,error=_('Wait 60 seconds before requesting another code.'))
             code=issue_code(c,u['id'],'email')
         else:code=None
     if code:
         try:send_mail(email,'SmartTrack — new verification code',f'Your code: {code}\nValid for 10 minutes.')
         except Exception:logger.exception('Resend failed')
-    return view(req,'verify',email=email,notice='If eligible, a new code has been sent.')
+    return view(req,'verify',email=email,notice=_('If eligible, a new code has been sent.'))
 @app.get('/teacher-approval')
 def teacher_approval_page(req:Request,email:str=''):return view(req,'teacher_approval',email=email)
 @app.post('/teacher-approval')
@@ -344,9 +386,9 @@ def teacher_approval(req:Request,email:str=Form(...),code:str=Form(...),csrf_tok
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE email=%s AND role=%s AND verified=TRUE',(email,'teacher')).fetchone()
         if not u or u['teacher_status']!='pending_approval' or not use_code(c,u['id'],'teacher',code):
-            return view(req,'teacher_approval',email=email,error='Invalid or expired approval code.')
+            return view(req,'teacher_approval',email=email,error=_('Invalid or expired approval code.'))
         c.execute("UPDATE users SET teacher_status='approved' WHERE id=%s",(u['id'],))
-    return view(req,'message',heading='Teacher approved',message='Your teacher account is now active. Please log in.',next_url='/login')
+    return view(req,'message',heading=_('Teacher approved'),message=_('Your teacher account is now active. Please log in.'),next_url='/login')
 @app.get('/login')
 def login_page(req:Request):
     req.session.pop('pending',None)   # opening the form again abandons an unfinished code step
@@ -424,22 +466,22 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
     req.session.pop('pending',None)
     with db() as c:
         a=c.execute('SELECT * FROM login_attempts WHERE email=%s',(email,)).fetchone()
-        if a and a['count']>=5 and now()-a['last_at']<900:return view(req,'login',error='Too many attempts. Try again in 15 minutes.')
+        if a and a['count']>=5 and now()-a['last_at']<900:return view(req,'login',error=_('Too many attempts. Try again in 15 minutes.'))
         u=c.execute('SELECT * FROM users WHERE email=%s',(email,)).fetchone()
         valid=bool(u and pwd_valid(password,u['password_hash']))
         if not valid:
             c.execute('INSERT INTO login_attempts(email,count,last_at) VALUES(%s,1,%s) ON CONFLICT(email) DO UPDATE SET count=CASE WHEN login_attempts.last_at<%s THEN 1 ELSE login_attempts.count+1 END,last_at=%s',(email,now(),now()-900,now()))
-            return view(req,'login',error='Invalid email or password.')
+            return view(req,'login',error=_('Invalid email or password.'))
         c.execute('DELETE FROM login_attempts WHERE email=%s',(email,))
-    if u['blocked']:return view(req,'login',error='This account is blocked.')
+    if u['blocked']:return view(req,'login',error=_('This account is blocked.'))
     if not u['verified']:return go(email_step('/verify', email))
     if u['role']=='teacher' and u['teacher_status']!='approved':return go(email_step('/teacher-approval', email))
     if demo_login_allowed(u):
         language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
         return go('/dashboard')
     result=send_login_code(u)
-    if result=='failed':return view(req,'login',error='We could not send the login code. You are not signed in. Please try again in a moment.')
-    if result=='limit':return view(req,'login',error='Too many login codes were requested. Try again in an hour.')
+    if result=='failed':return view(req,'login',error=_('We could not send the login code. You are not signed in. Please try again in a moment.'))
+    if result=='limit':return view(req,'login',error=_('Too many login codes were requested. Try again in an hour.'))
     req.session['pending']={'uid':u['id'],'sv':u['session_version'],'at':now()}
     return go('/login/code')
 
@@ -459,13 +501,13 @@ def login_code(req:Request,code:str=Form(...),csrf_token:str=Form(...)):
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE id=%s',(p['uid'],)).fetchone()
         if not u or u['blocked'] or not u['verified'] or u['session_version']!=p['sv'] or (u['role']=='teacher' and u['teacher_status']!='approved'):
-            req.session.pop('pending',None);return view(req,'login',error='Please log in again.')
+            req.session.pop('pending',None);return view(req,'login',error=_('Please log in again.'))
         a=c.execute('SELECT * FROM login_attempts WHERE email=%s',(key,)).fetchone()
         if a and a['count']>=LOGIN_VERIFY_FAILS and now()-a['last_at']<900:
-            return login_code_view(req,u,error='Too many wrong codes. Try again in 15 minutes.')
+            return login_code_view(req,u,error=_('Too many wrong codes. Try again in 15 minutes.'))
         if not use_code(c,u['id'],'login',code):
             c.execute('INSERT INTO login_attempts(email,count,last_at) VALUES(%s,1,%s) ON CONFLICT(email) DO UPDATE SET count=CASE WHEN login_attempts.last_at<%s THEN 1 ELSE login_attempts.count+1 END,last_at=%s',(key,now(),now()-900,now()))
-            return login_code_view(req,u,error='Wrong or expired code. Check the latest email or request a new code.')
+            return login_code_view(req,u,error=_('Wrong or expired code. Check the latest email or request a new code.'))
         c.execute('DELETE FROM login_attempts WHERE email=%s',(key,))
     language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
     return go('/dashboard')
@@ -478,13 +520,13 @@ def login_code_resend(req:Request,csrf_token:str=Form(...)):
     if not u or u['blocked'] or not u['verified'] or u['session_version']!=p['sv']:
         req.session.pop('pending',None);return go('/login')
     result=send_login_code(u,resend=True)
-    if result=='sent':return login_code_view(req,u,notice='A new code was sent. Earlier codes no longer work.')
-    if result=='wait':return login_code_view(req,u,error='Wait %d seconds before requesting another code.'%LOGIN_SEND_COOLDOWN)
-    if result=='limit':return login_code_view(req,u,error='Too many codes were requested. Try again in an hour.')
-    return login_code_view(req,u,error='We could not send the code. Please try again in a moment.')
+    if result=='sent':return login_code_view(req,u,notice=_('A new code was sent. Earlier codes no longer work.'))
+    if result=='wait':return login_code_view(req,u,error=_('Wait {n} seconds before requesting another code.',n=LOGIN_SEND_COOLDOWN))
+    if result=='limit':return login_code_view(req,u,error=_('Too many codes were requested. Try again in an hour.'))
+    return login_code_view(req,u,error=_('We could not send the code. Please try again in a moment.'))
 @app.post('/logout')
 def logout(req:Request,csrf_token:str=Form(...)):
-    guard(req,csrf_token);req.session.clear();return go('/')
+    guard(req,csrf_token);clear_session(req);return go('/')
 @app.post('/dashboard')
 def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Form(...)):
     """Student AI study assistant: POST → 303 → GET.
@@ -606,7 +648,7 @@ def render_dashboard(req, u, semester, coach_state='', chat_draft=''):
                 chat_titles = json.loads(answered[-1]['titles'] or '[]') if answered else []
                 if not chat_draft and chat_turns and chat_turns[-1]['status'] == 'failed':
                     chat_draft = chat_turns[-1]['question']     # the unanswered question, ready to send again
-    response = view(req,'dashboard',page_title='Overview',profile=p,links=links,invites=invites,
+    response = view(req,'dashboard',page_title=_('Overview'),profile=p,links=links,invites=invites,
                     stats=stats,users=users,events=events,coach_enabled=bool(key),
                     coach_advice=advice,coach_titles=titles,coach_state=coach_state,
                     chat_turns=chat_turns,chat_titles=chat_titles,chat_draft=chat_draft,
@@ -692,7 +734,7 @@ def admin_users(req:Request,q:str='',role:str='',status:str=''):
         if status=='pending' and not (x['role']=='teacher' and x['teacher_status']!='approved'):return False
         if status=='active' and (x['blocked'] or not x['verified']):return False
         return True
-    return view(req,'admin_users',page_title='Users',users=[x for x in users if keep(x)],total=len(users),stats=stats,
+    return view(req,'admin_users',page_title=_('Users'),users=[x for x in users if keep(x)],total=len(users),stats=stats,
                 f={'q':q,'role':role,'status':status})
 
 @app.get('/admin/activity')
@@ -706,7 +748,7 @@ def admin_activity(req:Request,q:str='',area:str='',page:int=1):
             WHERE (%s='' OR a.action LIKE %s) AND (%s='' OR a.action ILIKE %s OR a.details ILIKE %s OR u.full_name ILIKE %s OR u.email ILIKE %s)
             ORDER BY a.id DESC LIMIT %s OFFSET %s''',
             (area,area+'%',q,'%'+q+'%','%'+q+'%','%'+q+'%','%'+q+'%',per+1,(page-1)*per)).fetchall()
-    return view(req,'admin_activity',page_title='Activity log',rows=rows[:per],has_more=len(rows)>per,pageno=page,f={'q':q,'area':area})
+    return view(req,'admin_activity',page_title=_('Activity log'),rows=rows[:per],has_more=len(rows)>per,pageno=page,f={'q':q,'area':area})
 @app.post('/invite')
 def invite(req:Request,csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req,'student');code='ST-'+secrets.token_urlsafe(12)
@@ -721,22 +763,19 @@ def revoke_invite(req:Request,id:int=Form(...),csrf_token:str=Form(...)):
 def accept_invitation(req: Request, invite_code: str = Form(''), csrf_token: str = Form(...)):
     guard(req, csrf_token)
     parent = require(req, 'parent')
-    ru = req.session.get('lang') == 'ru'
     with db() as c:
         invitation = available_invitation(c, invite_code)
         if not invitation:
-            req.session['academic_error'] = ('Код приглашения недействителен или просрочен.'
-                                             if ru else 'Invalid or expired student invitation.')
+            req.session['academic_error'] = _('Invalid or expired student invitation.')
         else:
             linked = c.execute("""INSERT INTO parent_links(parent_id, student_id, linked_at)
                 VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING student_id""",
                                (parent['id'], invitation['student_id'], now())).fetchone()
             if linked:
                 c.execute('UPDATE invites SET used_by=%s WHERE id=%s', (parent['id'], invitation['id']))
-                req.session['academic_notice'] = ('Ученик добавлен.' if ru else 'Student linked successfully.')
+                req.session['academic_notice'] = _('Student linked successfully.')
             else:
-                req.session['academic_notice'] = ('Этот ученик уже привязан.'
-                                                  if ru else 'This student is already linked.')
+                req.session['academic_notice'] = _('This student is already linked.')
     return go('/dashboard')
 
 
@@ -766,15 +805,15 @@ def profile_save(req:Request,full_name:str=Form(...),university:str=Form(''),fac
 @app.post('/profile/password')
 def change_password(req:Request,old_password:str=Form(...),new_password:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req)
-    if len(new_password)<8 or not pwd_valid(old_password,u['password_hash']):return view(req,'message',heading='Password unchanged',message='Current password incorrect or new password too short.',next_url='/profile')
+    if len(new_password)<8 or not pwd_valid(old_password,u['password_hash']):return view(req,'message',heading=_('Password unchanged'),message=_('Current password incorrect or new password too short.'),next_url='/profile')
     with db() as c:c.execute('UPDATE users SET password_hash=%s,session_version=session_version+1 WHERE id=%s',(pwd_hash(new_password),u['id']))
-    req.session.clear();return go('/login')
+    clear_session(req);return go('/login')
 @app.post('/profile/email')
 def change_email_request(req:Request,new_email:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req);new_email=new_email.strip().lower()
     if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',new_email):return go('/profile')
     with db() as c:
-        if c.execute('SELECT id FROM users WHERE email=%s',(new_email,)).fetchone():return view(req,'message',heading='Email unavailable',message='Address already registered.',next_url='/profile')
+        if c.execute('SELECT id FROM users WHERE email=%s',(new_email,)).fetchone():return view(req,'message',heading=_('Email unavailable'),message=_('Address already registered.'),next_url='/profile')
         code=issue_code(c,u['id'],'change_email');req.session['new_email']=new_email
     try:send_mail(new_email,'SmartTrack — confirm new email',f'Your email change code: {code}\nValid for 10 minutes.')
     except Exception:logger.exception('Change-email delivery failed')
@@ -786,7 +825,7 @@ def change_email(req:Request,code:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req);new_email=req.session.get('new_email')
     if not new_email:return go('/profile')
     with db() as c:
-        if not use_code(c,u['id'],'change_email',code):return view(req,'change_email',error='Invalid or expired code.')
+        if not use_code(c,u['id'],'change_email',code):return view(req,'change_email',error=_('Invalid or expired code.'))
         if c.execute('SELECT id FROM users WHERE email=%s',(new_email,)).fetchone():return go('/profile')
         c.execute('UPDATE users SET email=%s WHERE id=%s',(new_email,u['id']))
     req.session.pop('new_email',None);return go('/profile')
@@ -809,15 +848,15 @@ def reset(req:Request,email:str=Form(...),code:str=Form(...),password:str=Form(.
     guard(req,csrf_token)
     with db() as c:
         u=c.execute('SELECT * FROM users WHERE email=%s',(email.lower().strip(),)).fetchone()
-        if not u or len(password)<8 or not use_code(c,u['id'],'reset',code):return view(req,'reset',email=email,error='Invalid code or password (minimum 8 characters).')
+        if not u or len(password)<8 or not use_code(c,u['id'],'reset',code):return view(req,'reset',email=email,error=_('Invalid code or password (minimum 8 characters).'))
         c.execute('UPDATE users SET password_hash=%s,session_version=session_version+1 WHERE id=%s',(pwd_hash(password),u['id']))
-    req.session.clear();return go('/login')
+    clear_session(req);return go('/login')
 @app.post('/admin/action')
 def admin_action(req:Request,target_id:int=Form(...),action:str=Form(...),role:str=Form(''),next:str=Form(''),csrf_token:str=Form(...)):
     guard(req,csrf_token);admin=require(req,'admin')
     with db() as c:
         target=c.execute('SELECT * FROM users WHERE id=%s FOR UPDATE',(target_id,)).fetchone()
-        if not target or target['role']=='admin':raise HTTPException(403,'Admin cannot be modified')
+        if not target or target['role']=='admin':raise HTTPException(403,_('Admin cannot be modified'))
         if action=='block':c.execute('UPDATE users SET blocked=TRUE,session_version=session_version+1 WHERE id=%s',(target_id,))
         elif action=='unblock':c.execute('UPDATE users SET blocked=FALSE WHERE id=%s',(target_id,))
         elif action=='revoke_teacher' and target['role']=='teacher':c.execute("UPDATE users SET teacher_status='pending_approval',session_version=session_version+1 WHERE id=%s",(target_id,))
@@ -836,9 +875,9 @@ def admin_action(req:Request,target_id:int=Form(...),action:str=Form(...),role:s
         elif action=='change_role' and role in ('student','parent'):
             c.execute('UPDATE users SET role=%s,teacher_status=%s,session_version=session_version+1 WHERE id=%s',(role,'none',target_id))
             c.execute('DELETE FROM parent_links WHERE parent_id=%s OR student_id=%s',(target_id,target_id))
-        else:raise HTTPException(400,'This action is not available for this account.')
+        else:raise HTTPException(400,_('This action is not available for this account.'))
         audit(c,admin['id'],action,target_id,target['email'])
-    if action=='approve_teacher':req.session['academic_notice']=target['full_name']+' is now an approved teacher.'
+    if action=='approve_teacher':req.session['academic_notice']=_('{name} is now an approved teacher.',name=target['full_name'])
     return go(next if (next.startswith('/academic') or next.startswith('/admin/')) and not next.startswith('//') else '/admin/users')
 
 @app.get('/admin/users/{user_id}/delete')
@@ -848,9 +887,9 @@ def delete_user_page(req:Request,user_id:int):
     from user_deletion import deletion_plan
     with db() as c:
         target=c.execute('SELECT id,full_name,email,role,teacher_status,verified,blocked,created_at FROM users WHERE id=%s',(user_id,)).fetchone()
-        if not target:raise HTTPException(404,'User not found')
+        if not target:raise HTTPException(404,_('User not found'))
         plan=deletion_plan(c,target,admin['id'])
-    return view(req,'admin_user_delete',page_title='Delete user',target=target,plan=plan)
+    return view(req,'admin_user_delete',page_title=_('Delete user'),target=target,plan=plan)
 @app.post('/admin/users/delete')
 def delete_user_action(req:Request,target_id:int=Form(...),fingerprint:str=Form(''),confirm:str=Form(''),csrf_token:str=Form(...)):
     """Permanent deletion. Authorisation, blockers and affected records are re-checked inside the transaction."""
@@ -859,21 +898,21 @@ def delete_user_action(req:Request,target_id:int=Form(...),fingerprint:str=Form(
     back='/admin/users/%d/delete'%target_id
     with db() as c:
         target=c.execute('SELECT * FROM users WHERE id=%s FOR UPDATE',(target_id,)).fetchone()
-        if not target:raise HTTPException(404,'User not found. It may already have been deleted.')
+        if not target:raise HTTPException(404,_('User not found. It may already have been deleted.'))
         plan=deletion_plan(c,target,admin['id'])
         if plan['blockers']:
-            req.session['academic_error']='Not deleted: '+' '.join(plan['blockers'])
+            req.session['academic_error']=_('Not deleted:')+' '+' '.join(plan['blocker_text'])
             return go(back)
         if confirm!='delete':
-            req.session['academic_error']='Deletion was not confirmed. Nothing was deleted.'
+            req.session['academic_error']=_('Deletion was not confirmed. Nothing was deleted.')
             return go(back)
         if fingerprint!=plan['fingerprint']:
-            req.session['academic_error']='The records of this user changed after the confirmation was shown. Nothing was deleted — review the summary and confirm again.'
+            req.session['academic_error']=_('The records of this user changed after the confirmation was shown. Nothing was deleted — review the summary and confirm again.')
             return go(back)
         delete_user(c,target_id)
         summary=', '.join('%s: %d'%(k,v) for k,v in sorted(plan['owned'].items()) if v)
         audit(c,admin['id'],'user.deleted',target_id,'%s <%s> (%s) permanently deleted. Removed: %s'%(target['full_name'],target['email'],target['role'],summary or 'account only'))
-    req.session['academic_notice']='%s (%s) was permanently deleted.'%(target['full_name'],target['email'])
+    req.session['academic_notice']=_('{name} ({email}) was permanently deleted.',name=target['full_name'],email=target['email'])
     return go('/admin/users')
 
 def create_admin(email):
