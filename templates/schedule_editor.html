@@ -1,97 +1,97 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}
-{% set nav_active = 'schedule' %}{% set page_title = 'Schedule' %}{% set o = offering %}
-{% block crumbs %}<a href="/academic/schedule?semester={{o.semester_id}}">Schedule</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{o.group_code_snapshot}}</span>{% endblock %}
+{% set nav_active = 'schedule' %}{% set page_title = _('Schedule') %}{% set o = offering %}
+{% block crumbs %}<a href="/academic/schedule?semester={{o.semester_id}}">{{ _('Schedule') }}</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{o.group_code_snapshot}}</span>{% endblock %}
 {% macro slot_form_fields() -%}
 <div class="form-row">
-  <div class="field"><label for="sl-day">Weekday<span class="req">*</span></label><select id="sl-day" name="weekday" required>{% for d in weekdays %}<option value="{{loop.index0}}">{{d}}</option>{% endfor %}</select></div>
-  <div class="field"><label for="sl-type">Class type<span class="req">*</span></label><select id="sl-type" name="class_type" required>{% for v,l in class_types.items() %}<option value="{{v}}">{{l}}</option>{% endfor %}</select></div>
+  <div class="field"><label for="sl-day">{{ _('Weekday') }}<span class="req">*</span></label><select id="sl-day" name="weekday" required>{% for d in weekdays %}<option value="{{loop.index0}}">{{ weekday_name(loop.index0) }}</option>{% endfor %}</select></div>
+  <div class="field"><label for="sl-type">{{ _('Class type') }}<span class="req">*</span></label><select id="sl-type" name="class_type" required>{% for v,l in class_types.items() %}<option value="{{v}}">{{ class_type_label(v) }}</option>{% endfor %}</select></div>
 </div>
 <div class="form-row">
-  <div class="field"><label for="sl-start">Starts<span class="req">*</span></label><input id="sl-start" name="start_time" type="time" step="300" required></div>
-  <div class="field"><label for="sl-end">Ends<span class="req">*</span></label><input id="sl-end" name="end_time" type="time" step="300" required></div>
-  <div class="field"><label for="sl-room">Room<span class="req">*</span></label><input id="sl-room" name="room" maxlength="40" placeholder="A-101" required></div>
+  <div class="field"><label for="sl-start">{{ _('Starts') }}<span class="req">*</span></label><input id="sl-start" name="start_time" type="time" step="300" required></div>
+  <div class="field"><label for="sl-end">{{ _('Ends') }}<span class="req">*</span></label><input id="sl-end" name="end_time" type="time" step="300" required></div>
+  <div class="field"><label for="sl-room">{{ _('Room') }}<span class="req">*</span></label><input id="sl-room" name="room" maxlength="40" placeholder="A-101" required></div>
 </div>
 <div class="form-row">
-  <div class="field"><label for="sl-wf">First week<span class="req">*</span></label><input id="sl-wf" name="week_from" type="number" min="1" max="{{sem.teaching_weeks or 15}}" required></div>
-  <div class="field"><label for="sl-wt">Last week<span class="req">*</span></label><input id="sl-wt" name="week_to" type="number" min="1" max="{{sem.teaching_weeks or 15}}" required></div>
-  <div class="field"><label for="sl-pat">Weeks<span class="req">*</span></label><select id="sl-pat" name="week_pattern">{% for v,l in patterns.items() %}<option value="{{v}}">{{l}}</option>{% endfor %}</select></div>
+  <div class="field"><label for="sl-wf">{{ _('First week') }}<span class="req">*</span></label><input id="sl-wf" name="week_from" type="number" min="1" max="{{sem.teaching_weeks or 15}}" required></div>
+  <div class="field"><label for="sl-wt">{{ _('Last week') }}<span class="req">*</span></label><input id="sl-wt" name="week_to" type="number" min="1" max="{{sem.teaching_weeks or 15}}" required></div>
+  <div class="field"><label for="sl-pat">{{ _('Weeks') }}<span class="req">*</span></label><select id="sl-pat" name="week_pattern">{% for v,l in patterns.items() %}<option value="{{v}}">{{ _(l) }}</option>{% endfor %}</select></div>
 </div>
 {%- endmacro %}
 {% block page %}
 <div class="page-head"><div><h1 class="page-title">{{o.subject_name}}</h1>
   <div class="page-meta"><span class="chip"><span class="code" style="background:none;padding:0">{{o.subject_code}}</span></span>
-    <span class="chip">{{ ui.icon('users') }}Group <strong>{{o.group_code_snapshot}}</strong> · {{students}} student{{'s' if students != 1}}</span>
+    <span class="chip">{{ ui.icon('users') }}{{ _('Group') }} <strong>{{o.group_code_snapshot}}</strong> · {{ _n('{n} student', '{n} students', students) }}</span>
     <span class="chip">{{ ui.icon('calendar') }}{{o.label}}&nbsp;{{ ui.semester_badge(o.semester_status) }}</span>
-    <span class="chip">{{ ui.icon('teacher') }}{{o.teacher_name or 'No teacher'}}</span></div></div>
-  <div class="page-actions"><a class="btn" href="/academic/offering/{{o.id}}">{{ ui.icon('book') }}Open course</a>
-    {% if not reason and sem.teaching_weeks %}<button class="btn primary" type="button" data-open="dlg-slot" data-set-slot_id="" data-set-title="Add class slot" data-set-weekday="0" data-set-class_type="lecture" data-set-start_time="" data-set-end_time="" data-set-room="" data-set-week_from="1" data-set-week_to="{{sem.teaching_weeks}}" data-set-week_pattern="all">{{ ui.icon('plus') }}Add class slot</button>{% endif %}</div></div>
-{% if reason %}<div class="banner">{{ ui.icon('lock') }}<span>{{reason}}</span></div>{% endif %}
-{% if not sem.teaching_weeks %}<div class="banner">{{ ui.icon('info') }}<span>Set the teaching weeks of {{o.label}} first (<a class="textlink" href="/academic/semesters">Semesters → Edit</a>); classes are generated from them.</span></div>
-{% else %}<div class="banner info">{{ ui.icon('info') }}<span>Teaching weeks: {{sem.start_date.strftime('%d %b')}} – {{teaching_end.strftime('%d %b %Y')}} ({{sem.teaching_weeks}} weeks). Scheduled contact time: <strong>{{ (scheduled_min / 60)|num }} h</strong>{% if planned is not none %} of {{planned|num}} h planned{% if (scheduled_min / 60) != (planned|float) %} — {{ ((planned|float) - scheduled_min / 60)|abs|num }} h {{ 'still unscheduled' if (planned|float) > scheduled_min / 60 else 'more than planned' }}{% endif %}{% else %}; planned contact hours are not set for this subject{% endif %}.</span></div>{% endif %}
+    <span class="chip">{{ ui.icon('teacher') }}{{o.teacher_name or _('No teacher')}}</span></div></div>
+  <div class="page-actions"><a class="btn" href="/academic/offering/{{o.id}}">{{ ui.icon('book') }}{{ _('Open course') }}</a>
+    {% if not reason and sem.teaching_weeks %}<button class="btn primary" type="button" data-open="dlg-slot" data-set-slot_id="" data-set-title="{{ _('Add class slot') }}" data-set-weekday="0" data-set-class_type="lecture" data-set-start_time="" data-set-end_time="" data-set-room="" data-set-week_from="1" data-set-week_to="{{sem.teaching_weeks}}" data-set-week_pattern="all">{{ ui.icon('plus') }}{{ _('Add class slot') }}</button>{% endif %}</div></div>
+{% if reason %}<div class="banner">{{ ui.icon('lock') }}<span>{{ _(reason) }}</span></div>{% endif %}
+{% if not sem.teaching_weeks %}<div class="banner">{{ ui.icon('info') }}<span>{{ _('Set the teaching weeks of {semester} first; classes are generated from them.', semester=o.label) }} <a class="textlink" href="/academic/semesters">{{ _('Semesters → Edit') }}</a></span></div>
+{% else %}<div class="banner info">{{ ui.icon('info') }}<span>{{ _('Teaching weeks:') }} {{sem.start_date|ldate('%d %b')}} – {{teaching_end|ldate('%d %b %Y')}} ({{ _n('{n} week', '{n} weeks', sem.teaching_weeks) }}). {{ _('Scheduled contact time:') }} <strong>{{ _('{n} h', n=(scheduled_min / 60)|num) }}</strong>{% if planned is not none %} {{ _('of {n} h planned', n=planned|num) }}{% if (scheduled_min / 60) != (planned|float) %} — {{ _('{n} h still unscheduled', n=((planned|float) - scheduled_min / 60)|abs|num) if (planned|float) > scheduled_min / 60 else _('{n} h more than planned', n=((planned|float) - scheduled_min / 60)|abs|num) }}{% endif %}{% else %}; {{ _('planned contact hours are not set for this subject') }}{% endif %}.</span></div>{% endif %}
 
 {% if sem.teaching_weeks and scheduled_min %}{% set gap = (planned is none) or ((planned|float * 60)|round|int != scheduled_min) %}
-<section class="card mb-18" id="confirm-schedule"><div class="card-head"><h2 class="card-title">Absence tracking</h2>
-  {% if o.schedule_confirmed_at %}{{ ui.status('approved','Schedule confirmed') }}{% else %}{{ ui.status('pending','Schedule incomplete') }}{% endif %}</div>
-  <div class="card-body"><p class="small">{% if o.schedule_confirmed_at %}The full semester schedule is confirmed ({{ (o.schedule_confirmed_minutes / 60)|num }} h). Absence % = unexcused missed time ÷ {{ (scheduled_min / 60)|num }} h scheduled; more than 30% means Retake required.{% if o.schedule_confirmed_minutes != scheduled_min %} <strong>The schedule changed since it was confirmed ({{ (o.schedule_confirmed_minutes / 60)|num }} h → {{ (scheduled_min / 60)|num }} h); results already use the current schedule.</strong>{% endif %}
-    {% else %}Until you confirm that the full semester schedule is ready, students see "Schedule incomplete" and no Retake is triggered.{% endif %}
-    {% if gap and not o.schedule_confirmed_at %}<br><strong>Check before confirming:</strong> {{ (scheduled_min / 60)|num }} h scheduled{% if planned is not none %} of {{planned|num}} h planned ({{ (((planned|float) - scheduled_min / 60)|abs)|num }} h {{ 'still unscheduled' if (planned|float) > scheduled_min / 60 else 'over the plan' }}){% else %}; planned contact hours are not set for this subject{% endif %}.{% endif %}</p>
+<section class="card mb-18" id="confirm-schedule"><div class="card-head"><h2 class="card-title">{{ _('Absence tracking') }}</h2>
+  {% if o.schedule_confirmed_at %}{{ ui.status('approved',_('Schedule confirmed')) }}{% else %}{{ ui.status('pending',_('Schedule incomplete')) }}{% endif %}</div>
+  <div class="card-body"><p class="small">{% if o.schedule_confirmed_at %}{{ _('The full semester schedule is confirmed ({confirmed} h). Absence % = unexcused missed time ÷ {scheduled} h scheduled; more than 30% means Retake required.', confirmed=(o.schedule_confirmed_minutes / 60)|num, scheduled=(scheduled_min / 60)|num) }}{% if o.schedule_confirmed_minutes != scheduled_min %} <strong>{{ _('The schedule changed since it was confirmed ({old} h → {new} h); results already use the current schedule.', old=(o.schedule_confirmed_minutes / 60)|num, new=(scheduled_min / 60)|num) }}</strong>{% endif %}
+    {% else %}{{ _('Until you confirm that the full semester schedule is ready, students see "Schedule incomplete" and no Retake is triggered.') }}{% endif %}
+    {% if gap and not o.schedule_confirmed_at %}<br><strong>{{ _('Check before confirming:') }}</strong> {{ _('{n} h scheduled', n=(scheduled_min / 60)|num) }}{% if planned is not none %} {{ _('of {n} h planned', n=planned|num) }} ({{ _('{n} h still unscheduled', n=(((planned|float) - scheduled_min / 60)|abs)|num) if (planned|float) > scheduled_min / 60 else _('{n} h over the plan', n=(((planned|float) - scheduled_min / 60)|abs)|num) }}){% else %}; {{ _('planned contact hours are not set for this subject') }}{% endif %}.{% endif %}</p>
   {% if not reason %}<form method="post" action="/academic/schedule/confirm" class="row" style="gap:12px;align-items:center">{{ ui.csrf_input() }}<input type="hidden" name="offering_id" value="{{o.id}}">
-    {% if o.schedule_confirmed_at %}<input type="hidden" name="action" value="unconfirm"><button class="btn">Mark schedule incomplete</button>
-    {% else %}<input type="hidden" name="action" value="confirm">{% if gap %}<label class="check"><input type="checkbox" name="acknowledge" value="1"> Confirm anyway</label>{% endif %}<button class="btn primary">Confirm full schedule</button>{% endif %}
+    {% if o.schedule_confirmed_at %}<input type="hidden" name="action" value="unconfirm"><button class="btn">{{ _('Mark schedule incomplete') }}</button>
+    {% else %}<input type="hidden" name="action" value="confirm">{% if gap %}<label class="check"><input type="checkbox" name="acknowledge" value="1"> {{ _('Confirm anyway') }}</label>{% endif %}<button class="btn primary">{{ _('Confirm full schedule') }}</button>{% endif %}
   </form>{% endif %}</div></section>{% endif %}
 
 <section class="card mb-18">
-  <div class="card-head"><h2 class="card-title">Weekly slots <span class="count">{{slots|length}}</span></h2></div>
-  {% if slots %}<div class="table-wrap"><table class="table"><thead><tr><th>Day</th><th>Time</th><th>Room</th><th>Type</th><th>Weeks</th><th class="num">Classes</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
-  {% for s in slots %}<tr><td class="strong">{{weekdays[s.weekday]}}</td><td class="nowrap">{{s.start_time.strftime('%H:%M')}}–{{s.end_time.strftime('%H:%M')}}</td><td>{{s.room}}</td><td>{{s.class_type|capitalize}}</td>
-    <td>{{s.week_from}}–{{s.week_to}}{% if s.week_pattern!='all' %} <span class="muted small">({{patterns[s.week_pattern]|lower}})</span>{% endif %}</td><td class="num">{{s.sessions}}</td>
+  <div class="card-head"><h2 class="card-title">{{ _('Weekly slots') }} <span class="count">{{slots|length}}</span></h2></div>
+  {% if slots %}<div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Day') }}</th><th>{{ _('Time') }}</th><th>{{ _('Room') }}</th><th>{{ _('Type') }}</th><th>{{ _('Weeks') }}</th><th class="num">{{ _('Classes') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead><tbody>
+  {% for s in slots %}<tr><td class="strong">{{ weekday_name(s.weekday) }}</td><td class="nowrap">{{s.start_time|ldate('%H:%M')}}–{{s.end_time|ldate('%H:%M')}}</td><td>{{s.room}}</td><td>{{ class_type_label(s.class_type) }}</td>
+    <td>{{s.week_from}}–{{s.week_to}}{% if s.week_pattern!='all' %} <span class="muted small">({{ _(patterns[s.week_pattern])|lower }})</span>{% endif %}</td><td class="num">{{s.sessions}}</td>
     <td><div class="actions">{% if not reason %}
-      <button class="btn sm" type="button" data-open="dlg-slot" data-set-slot_id="{{s.id}}" data-set-title="Edit class slot" data-set-weekday="{{s.weekday}}" data-set-class_type="{{s.class_type}}" data-set-start_time="{{s.start_time.strftime('%H:%M')}}" data-set-end_time="{{s.end_time.strftime('%H:%M')}}" data-set-room="{{s.room}}" data-set-week_from="{{s.week_from}}" data-set-week_to="{{s.week_to}}" data-set-week_pattern="{{s.week_pattern}}">{{ ui.icon('edit') }}Edit</button>
-      <form method="post" action="/academic/schedule/slot/remove" data-confirm="Remove this weekly slot and its upcoming classes? Classes with recorded attendance are kept as recorded." data-confirm-label="Remove">{{ ui.csrf_input() }}<input type="hidden" name="slot_id" value="{{s.id}}"><button class="btn ghost sm">{{ ui.icon('trash') }}Remove</button></form>{% endif %}</div></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty('No weekly slots yet', 'Add the weekday, time, room and class type. Dated classes appear below for every teaching week.', 'calendar') }}{% endif %}
+      <button class="btn sm" type="button" data-open="dlg-slot" data-set-slot_id="{{s.id}}" data-set-title="{{ _('Edit class slot') }}" data-set-weekday="{{s.weekday}}" data-set-class_type="{{s.class_type}}" data-set-start_time="{{s.start_time|ldate('%H:%M')}}" data-set-end_time="{{s.end_time|ldate('%H:%M')}}" data-set-room="{{s.room}}" data-set-week_from="{{s.week_from}}" data-set-week_to="{{s.week_to}}" data-set-week_pattern="{{s.week_pattern}}">{{ ui.icon('edit') }}{{ _('Edit') }}</button>
+      <form method="post" action="/academic/schedule/slot/remove" data-confirm="{{ _('Remove this weekly slot and its upcoming classes? Classes with recorded attendance are kept as recorded.') }}" data-confirm-label="{{ _('Remove') }}">{{ ui.csrf_input() }}<input type="hidden" name="slot_id" value="{{s.id}}"><button class="btn ghost sm">{{ ui.icon('trash') }}{{ _('Remove') }}</button></form>{% endif %}</div></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty(_('No weekly slots yet'), _('Add the weekday, time, room and class type. Dated classes appear below for every teaching week.'), 'calendar') }}{% endif %}
 </section>
 
 <section class="card">
-  <div class="card-head"><h2 class="card-title">Dated classes <span class="count">{{sessions|length}}</span></h2></div>
-  {% if sessions %}<div class="table-wrap"><table class="table"><thead><tr><th class="num">Week</th><th>Date</th><th>Time</th><th>Room</th><th>Type</th><th>Status</th><th class="num">Attendance</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
-  {% for x in sessions %}<tr class="{{'muted' if x.status=='cancelled'}}"><td class="num">{{x.week_no or '—'}}</td><td class="nowrap">{{x.session_date.strftime('%a %d %b %Y')}}</td><td class="nowrap">{{x.start_time.strftime('%H:%M')}}–{{x.end_time.strftime('%H:%M')}}</td><td>{{x.room}}</td><td>{{x.class_type|capitalize}}</td>
-    <td>{% if x.status=='cancelled' %}{{ ui.status('rejected','Cancelled') }}{% if x.cancel_reason %}<span class="sub">{{x.cancel_reason}}</span>{% endif %}{% elif x.moved %}{{ ui.status('pending','Moved') }}<span class="sub">from {{x.original_date.strftime('%d %b')}} {{x.original_start.strftime('%H:%M')}}</span>{% else %}{{ ui.status('approved','Scheduled') }}{% endif %}</td>
-    <td class="num">{% if x.has_att %}{{x.marked}} / {{students}} marked{% else %}<span class="muted">—</span>{% endif %}</td>
+  <div class="card-head"><h2 class="card-title">{{ _('Dated classes') }} <span class="count">{{sessions|length}}</span></h2></div>
+  {% if sessions %}<div class="table-wrap"><table class="table"><thead><tr><th class="num">{{ _('Week') }}</th><th>{{ _('Date') }}</th><th>{{ _('Time') }}</th><th>{{ _('Room') }}</th><th>{{ _('Type') }}</th><th>{{ _('Status') }}</th><th class="num">{{ _('Attendance') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead><tbody>
+  {% for x in sessions %}<tr class="{{'muted' if x.status=='cancelled'}}"><td class="num">{{x.week_no or '—'}}</td><td class="nowrap">{{x.session_date|ldate('%a %d %b %Y')}}</td><td class="nowrap">{{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}</td><td>{{x.room}}</td><td>{{ class_type_label(x.class_type) }}</td>
+    <td>{% if x.status=='cancelled' %}{{ ui.status('rejected',_('Cancelled')) }}{% if x.cancel_reason %}<span class="sub">{{x.cancel_reason}}</span>{% endif %}{% elif x.moved %}{{ ui.status('pending',_('Moved')) }}<span class="sub">{{ _('moved from {date}', date=x.original_date|ldate('%d %b') ~ ' ' ~ x.original_start|ldate('%H:%M')) }}</span>{% else %}{{ ui.status('approved',_('Scheduled')) }}{% endif %}</td>
+    <td class="num">{% if x.has_att %}{{ _('{marked} / {roster} marked', marked=x.marked, roster=students) }}{% else %}<span class="muted">—</span>{% endif %}</td>
     <td><div class="actions">{% if not reason %}{% if x.status=='cancelled' %}
-      <form method="post" action="/academic/schedule/session/status">{{ ui.csrf_input() }}<input type="hidden" name="session_id" value="{{x.id}}"><input type="hidden" name="action" value="restore"><button class="btn sm">{{ ui.icon('restore') }}Restore</button></form>
-      {% else %}<button class="btn sm" type="button" data-open="dlg-move" data-set-session_id="{{x.id}}" data-set-session_date="{{x.session_date.isoformat()}}" data-set-start_time="{{x.start_time.strftime('%H:%M')}}" data-set-end_time="{{x.end_time.strftime('%H:%M')}}" data-set-room="{{x.room}}" data-set-when="{{x.session_date.strftime('%a %d %b')}}">{{ ui.icon('swap') }}Move</button>
-      <button class="btn ghost sm" type="button" data-open="dlg-cancel" data-set-session_id="{{x.id}}" data-set-when="{{x.session_date.strftime('%a %d %b')}} {{x.start_time.strftime('%H:%M')}}">{{ ui.icon('x') }}Cancel</button>{% endif %}{% endif %}</div></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty('No dated classes yet', 'They are created as soon as you add a weekly slot.', 'calendar') }}{% endif %}
+      <form method="post" action="/academic/schedule/session/status">{{ ui.csrf_input() }}<input type="hidden" name="session_id" value="{{x.id}}"><input type="hidden" name="action" value="restore"><button class="btn sm">{{ ui.icon('restore') }}{{ _('Restore') }}</button></form>
+      {% else %}<button class="btn sm" type="button" data-open="dlg-move" data-set-session_id="{{x.id}}" data-set-session_date="{{x.session_date.isoformat()}}" data-set-start_time="{{x.start_time|ldate('%H:%M')}}" data-set-end_time="{{x.end_time|ldate('%H:%M')}}" data-set-room="{{x.room}}" data-set-when="{{x.session_date|ldate('%a %d %b')}}">{{ ui.icon('swap') }}{{ _('Move') }}</button>
+      <button class="btn ghost sm" type="button" data-open="dlg-cancel" data-set-session_id="{{x.id}}" data-set-when="{{x.session_date|ldate('%a %d %b')}} {{x.start_time|ldate('%H:%M')}}">{{ ui.icon('x') }}{{ _('Cancel') }}</button>{% endif %}{% endif %}</div></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty(_('No dated classes yet'), _('They are created as soon as you add a weekly slot.'), 'calendar') }}{% endif %}
 </section>
 {% endblock %}
 {% block dialogs %}
 <dialog class="modal" id="dlg-slot" aria-labelledby="dlg-slot-title">
   <form method="post" action="/academic/schedule/slot">{{ ui.csrf_input() }}<input type="hidden" name="offering_id" value="{{o.id}}"><input type="hidden" name="slot_id" value="">
-    <div class="modal-head"><h2 class="modal-title" id="dlg-slot-title" data-text="title">Add class slot</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
-    <p class="modal-sub">Overlaps with the same teacher, room or a student of this course are rejected and the clashing classes are listed.</p>
+    <div class="modal-head"><h2 class="modal-title" id="dlg-slot-title" data-text="title">{{ _('Add class slot') }}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="{{ _('Close') }}">{{ ui.icon('x') }}</button></div>
+    <p class="modal-sub">{{ _('Overlaps with the same teacher, room or a student of this course are rejected and the clashing classes are listed.') }}</p>
     <div class="modal-body form">{{ slot_form_fields() }}</div>
-    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Save slot</button></div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>{{ _('Cancel') }}</button><button class="btn primary">{{ _('Save slot') }}</button></div>
   </form>
 </dialog>
 <dialog class="modal" id="dlg-move" aria-labelledby="dlg-move-title">
   <form method="post" action="/academic/schedule/session/move">{{ ui.csrf_input() }}<input type="hidden" name="session_id" value="">
-    <div class="modal-head"><h2 class="modal-title" id="dlg-move-title">Move class</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
-    <p class="modal-sub">Class of <span data-text="when">—</span>. Recorded attendance moves with it.</p>
+    <div class="modal-head"><h2 class="modal-title" id="dlg-move-title">{{ _('Move class') }}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="{{ _('Close') }}">{{ ui.icon('x') }}</button></div>
+    <p class="modal-sub">{{ _('Class of') }} <span data-text="when">—</span>. {{ _('Recorded attendance moves with it.') }}</p>
     <div class="modal-body form">
-      <div class="form-row"><div class="field"><label for="mv-date">Date<span class="req">*</span></label><input id="mv-date" name="session_date" type="date" required></div>
-        <div class="field"><label for="mv-start">Starts<span class="req">*</span></label><input id="mv-start" name="start_time" type="time" step="300" required></div>
-        <div class="field"><label for="mv-end">Ends<span class="req">*</span></label><input id="mv-end" name="end_time" type="time" step="300" required></div></div>
-      <div class="field"><label for="mv-room">Room</label><input id="mv-room" name="room" maxlength="40"></div>
+      <div class="form-row"><div class="field"><label for="mv-date">{{ _('Date') }}<span class="req">*</span></label><input id="mv-date" name="session_date" type="date" required></div>
+        <div class="field"><label for="mv-start">{{ _('Starts') }}<span class="req">*</span></label><input id="mv-start" name="start_time" type="time" step="300" required></div>
+        <div class="field"><label for="mv-end">{{ _('Ends') }}<span class="req">*</span></label><input id="mv-end" name="end_time" type="time" step="300" required></div></div>
+      <div class="field"><label for="mv-room">{{ _('Room') }}</label><input id="mv-room" name="room" maxlength="40"></div>
     </div>
-    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Move class</button></div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>{{ _('Cancel') }}</button><button class="btn primary">{{ _('Move class') }}</button></div>
   </form>
 </dialog>
 <dialog class="modal" id="dlg-cancel" aria-labelledby="dlg-cancel-title">
   <form method="post" action="/academic/schedule/session/status">{{ ui.csrf_input() }}<input type="hidden" name="session_id" value=""><input type="hidden" name="action" value="cancel">
-    <div class="modal-head"><h2 class="modal-title" id="dlg-cancel-title">Cancel class</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
-    <p class="modal-sub">Class of <span data-text="when">—</span>. Students and the teacher see it as cancelled.</p>
-    <div class="modal-body form"><div class="field"><label for="cn-reason">Reason <span class="opt">(optional)</span></label><input id="cn-reason" name="reason" maxlength="200" placeholder="e.g. public holiday"></div></div>
-    <div class="modal-foot"><button class="btn" type="button" data-close>Keep class</button><button class="btn danger-solid">Cancel class</button></div>
+    <div class="modal-head"><h2 class="modal-title" id="dlg-cancel-title">{{ _('Cancel class') }}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="{{ _('Close') }}">{{ ui.icon('x') }}</button></div>
+    <p class="modal-sub">{{ _('Class of') }} <span data-text="when">—</span>. {{ _('Students and the teacher see it as cancelled.') }}</p>
+    <div class="modal-body form"><div class="field"><label for="cn-reason">{{ _('Reason') }} <span class="opt">{{ _('(optional)') }}</span></label><input id="cn-reason" name="reason" maxlength="200" placeholder="{{ _('e.g. public holiday') }}"></div></div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>{{ _('Keep class') }}</button><button class="btn danger-solid">{{ _('Cancel class') }}</button></div>
   </form>
 </dialog>
 {% endblock %}

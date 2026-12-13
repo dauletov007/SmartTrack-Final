@@ -1,26 +1,26 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
-{% set nav_active = 'grades' %}{% set page_title = 'Grades' %}
+{% set nav_active = 'grades' %}{% set page_title = _('Grades') %}
 {% block page %}
-<div class="page-head"><div><h1 class="page-title">Grades</h1><p class="page-sub">{{ sem.label if sem else 'No semester yet' }}{% if subject %} · filtered by subject{% endif %}</p></div>
-  <div class="page-actions"><a class="btn" href="/dashboard">{{ ui.icon('chart') }}Performance dashboard</a></div></div>
+<div class="page-head"><div><h1 class="page-title">{{ _('Grades') }}</h1><p class="page-sub">{{ sem.label if sem else _('No semester yet') }}{% if subject %} {{ _('· filtered by subject') }}{% endif %}</p></div>
+  <div class="page-actions"><a class="btn" href="/dashboard">{{ ui.icon('chart') }}{{ _('Performance dashboard') }}</a></div></div>
 {{ pf.filters('/academic/my-grade-history', semesters, sem, subjects, subject) }}
 {% if not rec.courses %}
-<section class="card">{{ ui.empty('No grades for this selection', 'Grades appear when your teachers record results.' if semesters else 'You are not enrolled in any course yet.', 'chart') }}</section>
+<section class="card">{{ ui.empty(_('No grades for this selection'), _('Grades appear when your teachers record results.') if semesters else _('You are not enrolled in any course yet.'), 'chart') }}</section>
 {% else %}
 {{ pf.grade_warnings(rec) }}
 {{ pf.gpa_cards(gpa, sem, lang) }}
 <section class="stats four">
-  <div class="stat"><span class="stat-label">{{ ui.icon('chart') }}Average{% if not rec.final %} (provisional){% endif %}</span><span class="stat-value">{{rec.average|pct}}<span class="metric-letter">{{rec.letter or ''}}</span></span></div>
-  <div class="stat"><span class="stat-label">{{ ui.icon('check') }}Result</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
-  <div class="stat"><span class="stat-label">{{ ui.icon('book') }}Subjects</span><span class="stat-value">{{rec.subjects}}</span></div>
-  <div class="stat"><span class="stat-label">{{ ui.icon('clipboard') }}Graded assessments</span><span class="stat-value">{{ rec.courses|sum(attribute='graded') }}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('chart') }}{{ _('Average') }}{% if not rec.final %} {{ _('(provisional)') }}{% endif %}</span><span class="stat-value">{{rec.average|pct}}<span class="metric-letter">{{rec.letter or ''}}</span></span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('check') }}{{ _('Result') }}</span><span class="stat-value text">{{ pf.result_badge(rec) }}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('book') }}{{ _('Subjects') }}</span><span class="stat-value">{{rec.subjects}}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('clipboard') }}{{ _('Graded assessments') }}</span><span class="stat-value">{{ rec.courses|sum(attribute='graded') }}</span></div>
 </section>
 <div class="stack">
-  <section class="card" id="gpa-section"><div class="card-head"><h2 class="card-title">{{ 'GPA по курсам' if lang == 'ru' else 'GPA by course' }}</h2></div>{{ pf.gpa_table(gpa, lang) }}
-    <div class="card-foot"><span>{{ 'GPA = сумма (баллы × кредиты) ÷ сумма кредитов. Учитываются только завершённые курсы; при повторном прохождении засчитывается последняя попытка.' if lang == 'ru' else 'GPA = sum(grade points × credits) ÷ sum(credits). Only finalized courses count; for a repeated subject the most recent attempt counts.' }}</span></div></section>
-  <section class="card"><div class="card-head"><h2 class="card-title">Summary by subject</h2></div>{{ pf.subject_summary(rec) }}
+  <section class="card" id="gpa-section"><div class="card-head"><h2 class="card-title">{{ _('GPA by course') }}</h2></div>{{ pf.gpa_table(gpa, lang) }}
+    <div class="card-foot"><span>{{ _('GPA = sum(grade points × credits) ÷ sum(credits). Only finalized courses count; for a repeated subject the most recent attempt counts.') }}</span></div></section>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ _('Summary by subject') }}</h2></div>{{ pf.subject_summary(rec) }}
     <div class="card-foot"><span>{{policy}}</span></div></section>
-  <section class="card"><div class="card-head"><h2 class="card-title">All assessments</h2><span class="small muted">Includes earlier groups and closed courses</span></div>{{ pf.grade_table(rec) }}</section>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ _('All assessments') }}</h2><span class="small muted">{{ _('Includes earlier groups and closed courses') }}</span></div>{{ pf.grade_table(rec) }}</section>
 </div>
 {% endif %}
 {% endblock %}

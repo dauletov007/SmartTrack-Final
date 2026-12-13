@@ -31,12 +31,13 @@ from decimal import Decimal
 
 from fastapi import Form, HTTPException, Request
 
+from i18n import gettext as _, ngettext as _n, pgettext as _c, N_
 import performance as perf
 from academic import FormError, writable_reason
 
 LIMIT_PCT = Decimal('30')
-STATE_LABELS = {'not_set': 'Schedule not set', 'incomplete': 'Schedule incomplete'}
-OUTCOME_LABELS = {'retake': 'Retake required', 'passed': 'Passed', 'failed': 'Failed', 'no_final': 'No final grade'}
+STATE_LABELS = {'not_set': N_('Schedule not set'), 'incomplete': N_('Schedule incomplete')}
+OUTCOME_LABELS = {'retake': N_('Retake required'), 'passed': N_('Passed'), 'failed': N_('Failed'), 'no_final': N_('No final grade')}
 
 
 # ---------------------------------------------------------------- pure rules
@@ -78,13 +79,13 @@ def finish(a):
     """Add the display texts shared by every page."""
     if a['state'] == 'calculated':
         a['percent'] = fmt_ratio(a['missed'], a['total'])
-        a['hours'] = '%s of %s contact hours' % (fmt_hours(a['missed']), fmt_hours(a['total']))
-        a['text'] = 'Absence %s · %s' % (a['percent'], a['hours'])
-        a['label'] = 'Retake required' if a['retake'] else 'Within the 30% limit'
+        a['hours'] = _('{missed} of {total} contact hours', missed=fmt_hours(a['missed']), total=fmt_hours(a['total']))
+        a['text'] = _('Absence {percent} · {hours}', percent=a['percent'], hours=a['hours'])
+        a['label'] = _('Retake required') if a['retake'] else _('Within the 30% limit')
     else:
         a['percent'] = None
-        a['label'] = STATE_LABELS[a['state']]
-        a['hours'] = ('%s of %s scheduled hours missed' % (fmt_hours(a['missed']), fmt_hours(a['total']))
+        a['label'] = _(STATE_LABELS[a['state']])
+        a['hours'] = (_('{missed} of {total} scheduled hours missed', missed=fmt_hours(a['missed']), total=fmt_hours(a['total']))
                       if a['state'] == 'incomplete' else '')
         a['text'] = a['label'] + (' · ' + a['hours'] if a['hours'] else '')
     return a
@@ -232,8 +233,10 @@ def reopen_blocker(c, semester_id):
     row = c.execute('''SELECT COUNT(*) n FROM retake_enrollments rt JOIN course_outcomes oc ON oc.id=rt.outcome_id
         WHERE oc.semester_id=%s AND rt.status='enrolled' AND oc.superseded_at IS NULL''', (semester_id,)).fetchone()
     if row['n']:
-        return ('%d student%s already placed in a retake offering from this semester. Withdraw those enrollments first; '
-                'reopening recalculates the recorded outcomes.' % (row['n'], ' is' if row['n'] == 1 else 's are'))
+        return _n('{n} student is already placed in a retake offering from this semester. Withdraw those enrollments first; '
+                  'reopening recalculates the recorded outcomes.',
+                  '{n} students are already placed in a retake offering from this semester. Withdraw those enrollments first; '
+                  'reopening recalculates the recorded outcomes.', row['n'])
     return None
 
 
@@ -263,39 +266,44 @@ def install_absence(app, db, view, require, guard, now, audit, go):
             from schedule import OFFERING_SQL, schedule_reason, minutes_of
             o = c.execute(OFFERING_SQL + ' FOR UPDATE OF o', (offering_id,)).fetchone()
             if not o:
-                raise HTTPException(404, 'Course not found')
+                raise HTTPException(404, _('Course not found'))
             reason = schedule_reason(o)
             if reason:
-                raise FormError(409, reason, back)
+                raise FormError(409, _(reason), back)
             if action == 'unconfirm':
                 c.execute('UPDATE course_offerings SET schedule_confirmed_at=NULL,schedule_confirmed_by=NULL,'
                           'schedule_confirmed_minutes=NULL WHERE id=%s', (offering_id,))
                 audit(c, u['id'], 'schedule.unconfirmed', offering_id, o['subject_code'])
-                notice(req, 'Schedule is no longer confirmed. Absence shows "Schedule incomplete" until it is confirmed again.')
+                notice(req, _('Schedule is no longer confirmed. Absence shows "Schedule incomplete" until it is confirmed again.'))
                 return go(back)
             if action != 'confirm':
-                raise FormError(400, 'Invalid schedule action.', back)
+                raise FormError(400, _('Invalid schedule action.'), back)
             fig = offering_figures(c, [offering_id])[offering_id]
             if fig['total'] <= 0:
-                raise FormError(409, 'There are no scheduled classes yet. Add the weekly slots before confirming.', back)
+                raise FormError(409, _('There are no scheduled classes yet. Add the weekly slots before confirming.'), back)
             if fig['schedule_confirmed_at'] and fig['schedule_confirmed_minutes'] == fig['total']:
-                notice(req, 'The schedule is already confirmed.')
+                notice(req, _('The schedule is already confirmed.'))
                 return go(back)
             planned = fig['contact_hours']
             gap = None
             if planned is None:
-                gap = 'Planned contact hours are not set for this subject.'
+                gap = N_('Planned contact hours are not set for this subject.')
+                gap_values = {}
             elif int(planned * 60) != fig['total']:
-                gap = 'Scheduled %s h but %s h are planned (%s h %s).' % (
-                    fmt_hours(fig['total']), fmt_hours(int(planned * 60)), fmt_hours(abs(int(planned * 60) - fig['total'])),
-                    'still unscheduled' if int(planned * 60) > fig['total'] else 'over the plan')
+                gap = (N_('Scheduled {scheduled} h but {planned} h are planned ({diff} h still unscheduled).')
+                       if int(planned * 60) > fig['total'] else
+                       N_('Scheduled {scheduled} h but {planned} h are planned ({diff} h over the plan).'))
+                gap_values = {'scheduled': fmt_hours(fig['total']), 'planned': fmt_hours(int(planned * 60)),
+                              'diff': fmt_hours(abs(int(planned * 60) - fig['total']))}
             if gap and not acknowledge:
-                raise FormError(409, gap + ' Tick "Confirm anyway" to confirm this schedule as complete.', back)
+                raise FormError(409, _(gap, **gap_values) + ' ' + _('Tick "Confirm anyway" to confirm this schedule as complete.'), back)
+            if gap:
+                gap = gap.format(**gap_values)   # the audit record keeps the English text
             c.execute('UPDATE course_offerings SET schedule_confirmed_at=%s,schedule_confirmed_by=%s,schedule_confirmed_minutes=%s '
                       'WHERE id=%s', (now(), u['id'], fig['total'], offering_id))
             audit(c, u['id'], 'schedule.confirmed', offering_id, '%s: %s h%s' % (
                 o['subject_code'], fmt_hours(fig['total']), ' (%s)' % gap if gap else ''))
-        notice(req, 'Schedule confirmed: %s scheduled contact hours. Absence is now calculated for this course.' % fmt_hours(fig['total']))
+        notice(req, _('Schedule confirmed: {total} scheduled contact hours. Absence is now calculated for this course.', total=fmt_hours(fig['total'])))
         return go(back)
 
     @app.get('/academic/retakes')
@@ -326,19 +334,19 @@ def install_absence(app, db, view, require, guard, now, audit, go):
                         sems[r['semester_id']] = (sem, next_semester(c, sem))
                     sem, nxt = sems[r['semester_id']]
                     if not nxt:
-                        why = 'No later semester exists yet. Create the next semester and assign %s; the retake stays pending.' % r['code']
+                        why = _('No later semester exists yet. Create the next semester and assign {code}; the retake stays pending.', code=r['code'])
                     elif nxt['status'] == 'closed':
-                        why = 'The next semester (%s) is closed, so nobody can be enrolled. The retake stays pending.' % nxt['label']
+                        why = _('The next semester ({semester}) is closed, so nobody can be enrolled. The retake stays pending.', semester=nxt['label'])
                     else:
                         offerings = c.execute('''SELECT o.id, o.group_code_snapshot, t.full_name teacher
                             FROM course_offerings o LEFT JOIN users t ON t.id=o.teacher_id
                             WHERE o.subject_id=%s AND o.semester_id=%s AND o.status='active' AND o.group_id IS NOT NULL
                             ORDER BY o.group_code_snapshot''', (r['subject_id'], nxt['id'])).fetchall()
                         if not offerings:
-                            why = 'No offering of %s exists in %s. Assign the subject to a group there; the retake stays pending.' % (
-                                r['code'], nxt['label'])
+                            why = _('No offering of {code} exists in {semester}. Assign the subject to a group there; the retake stays pending.',
+                                    code=r['code'], semester=nxt['label'])
                 items.append(dict(r, absence=a, next=nxt, offerings=offerings, why=why))
-        return view(req, 'retakes', heading='Retakes', items=items)
+        return view(req, 'retakes', heading=_('Retakes'), items=items)
 
     @app.post('/academic/retakes/enroll')
     def enroll_retake(req: Request, retake_id: int = Form(...), offering_id: int = Form(0), csrf_token: str = Form(...)):
@@ -350,29 +358,28 @@ def install_absence(app, db, view, require, guard, now, audit, go):
                 JOIN course_outcomes oc ON oc.id=rt.outcome_id JOIN users st ON st.id=rt.student_id
                 JOIN subjects sub ON sub.id=rt.subject_id WHERE rt.id=%s FOR UPDATE OF rt''', (retake_id,)).fetchone()
             if not rt or rt['status'] == 'void' or rt['superseded_at'] is not None:
-                raise FormError(404, 'This retake requirement no longer applies.', back)
+                raise FormError(404, _('This retake requirement no longer applies.'), back)
             if rt['status'] == 'enrolled':
-                notice(req, '%s is already enrolled in the retake of %s.' % (rt['full_name'], rt['code']))
+                notice(req, _('{name} is already enrolled in the retake of {code}.', name=rt['full_name'], code=rt['code']))
                 return go(back)
             sem = c.execute('SELECT * FROM semesters WHERE id=%s', (rt['semester_id'],)).fetchone()
             nxt = next_semester(c, sem)
             if not nxt:
-                raise FormError(409, 'No later semester exists yet. Create the next semester and assign %s; the retake stays pending.' % rt['code'], back)
+                raise FormError(409, _('No later semester exists yet. Create the next semester and assign {code}; the retake stays pending.', code=rt['code']), back)
             if nxt['status'] == 'closed':
-                raise FormError(409, 'The next semester (%s) is closed. The retake stays pending.' % nxt['label'], back)
+                raise FormError(409, _('The next semester ({semester}) is closed. The retake stays pending.', semester=nxt['label']), back)
             o = c.execute('''SELECT o.*, g.deleted_at group_deleted FROM course_offerings o LEFT JOIN academic_groups g ON g.id=o.group_id
                 WHERE o.id=%s AND o.subject_id=%s AND o.semester_id=%s AND o.status='active' ''',
                           (offering_id, rt['subject_id'], nxt['id'])).fetchone()
             if not o or o['group_id'] is None or o['group_deleted']:
-                raise FormError(409, 'Choose an offering of %s in %s. If there is none, assign the subject to a group first; '
-                                'the retake stays pending.' % (rt['code'], nxt['label']), back)
+                raise FormError(409, _('Choose an offering of {code} in {semester}. If there is none, assign the subject to a group first; the retake stays pending.', code=rt['code'], semester=nxt['label']), back)
             if perf.on_roster(c, o['id'], rt['student_id']):
                 enrollment_id = None
-                text = '%s is already on the roster of %s · %s through their group; linked to the retake.' % (
-                    rt['full_name'], rt['code'], o['group_code_snapshot'])
+                text = _('{name} is already on the roster of {code} · {group} through their group; linked to the retake.',
+                         name=rt['full_name'], code=rt['code'], group=o['group_code_snapshot'])
             else:
                 enroll = req.app.state.enroll_student
-                _, text = enroll(c, u, o['id'], rt['student_id'], back, source='retake',
+                _ignored, text = enroll(c, u, o['id'], rt['student_id'], back, source='retake',
                                  note='Retake of %s (%s)' % (rt['code'], sem['label']))
                 enrollment_id = c.execute("SELECT id FROM course_enrollments WHERE offering_id=%s AND student_id=%s AND status='active'",
                                           (o['id'], rt['student_id'])).fetchone()['id']
@@ -380,5 +387,5 @@ def install_absence(app, db, view, require, guard, now, audit, go):
                       "enrolled_at=%s WHERE id=%s", (o['id'], enrollment_id, u['id'], now(), retake_id))
             audit(c, u['id'], 'retake.enrolled', retake_id, '%s → %s · %s (%s)' % (rt['full_name'], rt['code'],
                                                                                 o['group_code_snapshot'], nxt['label']))
-        notice(req, text + ' The previous attempt and its grades are kept.')
+        notice(req, text + ' ' + _('The previous attempt and its grades are kept.'))
         return go(back)

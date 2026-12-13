@@ -14,6 +14,8 @@ Rules
   * Nothing is deleted or moved that has recorded attendance; such sessions are kept as recorded.
   * Students are "not marked" until the assigned teacher saves attendance. Future classes cannot be marked.
 """
+import i18n
+from i18n import gettext as _, ngettext as _n, pgettext as _c, N_
 import re
 from datetime import date, datetime, timedelta
 from urllib.parse import urlencode
@@ -31,8 +33,8 @@ except ImportError:  # Unit-test fallback when psycopg is unavailable
 
 WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 SHORT_DAYS = [d[:3] for d in WEEKDAYS]
-CLASS_TYPES = {'lecture': 'Lecture', 'practice': 'Practice', 'lab': 'Lab', 'seminar': 'Seminar'}
-PATTERNS = {'all': 'Every week', 'odd': 'Odd weeks', 'even': 'Even weeks'}
+CLASS_TYPES = {'lecture': N_('Lecture'), 'practice': N_('Practice'), 'lab': N_('Lab'), 'seminar': N_('Seminar')}   # shown via class_type_label
+PATTERNS = {'all': N_('Every week'), 'odd': N_('Odd weeks'), 'even': N_('Even weeks')}   # translated where shown
 MIN_MINUTES, MAX_MINUTES = 15, 360
 _UNSET = object()
 
@@ -44,7 +46,7 @@ def parse_time(text, label='time'):
     try:
         return datetime.strptime((text or '').strip(), '%H:%M').time()
     except ValueError:
-        raise ValueError('Enter the %s as HH:MM (for example 09:00).' % label)
+        raise ValueError(_('Enter the {field} as HH:MM (for example 09:00).', field=_(label)))
 
 
 def minutes_of(t):
@@ -55,8 +57,9 @@ def fmt_t(t):
     return t.strftime('%H:%M')
 
 
-def fmt_day(d):
-    return '%s %s' % (SHORT_DAYS[d.weekday()], d.strftime('%d %b %Y'))
+def fmt_day(d, lang=None):
+    """'Mon 01 Sep 2025' in English, 'пн 1 сен 2025' in Russian. Audit records pass lang='en'."""
+    return i18n.format_date(d, '%a %d %b %Y', lang=lang)
 
 
 def times_overlap(a_start, a_end, b_start, b_end):
@@ -89,34 +92,36 @@ def _int(text, label):
     try:
         return int(str(text).strip())
     except ValueError:
-        raise ValueError('%s must be a whole number.' % label)
+        raise ValueError(_('{field} must be a whole number.', field=_(label)))
 
 
 def validate_slot(weekday, start_time, end_time, room, class_type, week_from, week_to, pattern, total_weeks):
     """Validate the slot form. Returns a clean dict or raises ValueError with a readable message."""
-    wd = _int(weekday, 'Weekday')
+    wd = _int(weekday, N_('Weekday'))
     if not 0 <= wd <= 6:
-        raise ValueError('Choose a weekday.')
-    start, end = parse_time(start_time, 'start time'), parse_time(end_time, 'end time')
+        raise ValueError(_('Choose a weekday.'))
+    start, end = parse_time(start_time, N_('start time')), parse_time(end_time, N_('end time'))
     length = minutes_of(end) - minutes_of(start)
     if length <= 0:
-        raise ValueError('The class must end after it starts.')
+        raise ValueError(_('The class must end after it starts.'))
     if not MIN_MINUTES <= length <= MAX_MINUTES:
-        raise ValueError('A class lasts %d minutes to %d hours.' % (MIN_MINUTES, MAX_MINUTES // 60))
+        raise ValueError(_('A class lasts {min} minutes to {max} hours.', min=MIN_MINUTES, max=MAX_MINUTES // 60))
     room = re.sub(r'\s+', ' ', (room or '').strip())
     if not 1 <= len(room) <= 40:
-        raise ValueError('Enter the room (up to 40 characters), for example A-101 or Online.')
+        raise ValueError(_('Enter the room (up to 40 characters), for example A-101 or Online.'))
     if class_type not in CLASS_TYPES:
-        raise ValueError('Choose a class type: lecture, practice, lab or seminar.')
+        raise ValueError(_('Choose a class type: lecture, practice, lab or seminar.'))
     if pattern not in PATTERNS:
-        raise ValueError('Choose every week, odd weeks or even weeks.')
-    wf, wt = _int(week_from, 'First week'), _int(week_to, 'Last week')
+        raise ValueError(_('Choose every week, odd weeks or even weeks.'))
+    wf, wt = _int(week_from, N_('First week')), _int(week_to, N_('Last week'))
     if not total_weeks:
-        raise ValueError('Set the number of teaching weeks of the semester first (Semesters → Edit).')
+        raise ValueError(_('Set the number of teaching weeks of the semester first (Semesters → Edit).'))
     if not 1 <= wf <= wt <= total_weeks:
-        raise ValueError('Weeks must be between 1 and %d, and the first week cannot be after the last.' % total_weeks)
+        raise ValueError(_('Weeks must be between 1 and {n}, and the first week cannot be after the last.', n=total_weeks))
     if not slot_weeks(wf, wt, pattern):
-        raise ValueError('No %s week lies between week %d and week %d.' % (pattern, wf, wt))
+        message = (N_('No odd week lies between week {first} and week {last}.') if pattern == 'odd'
+                   else N_('No even week lies between week {first} and week {last}.'))
+        raise ValueError(_(message, first=wf, last=wt))
     return {'weekday': wd, 'start': start, 'end': end, 'room': room, 'class_type': class_type, 'week_from': wf,
             'week_to': wt, 'pattern': pattern}
 
@@ -136,19 +141,25 @@ def describe_conflicts(conflicts, limit=4):
     lines = []
     for items in groups.values():
         first, o = items[0], items[0]['other']
-        why = {'teacher': 'same teacher %s' % (o['teacher_name'] or ''),
-               'room': 'same room %s' % o['room'],
-               'student': 'shared student%s %s' % ('s' if len(first.get('names', ())) != 1 else '',
-                                                   ', '.join(first.get('names', ())[:3])
-                                                   + (' …' if len(first.get('names', ())) > 3 else '')),
-               'same_course': 'two classes of the same course at the same time'}[first['kind']]
-        more = ' and %d more week%s' % (len(items) - 1, '' if len(items) == 2 else 's') if len(items) > 1 else ''
-        lines.append('%s %s %s–%s overlaps %s %s–%s, room %s (%s)%s' % (
-            first['label'], fmt_day(first['date']), fmt_t(first['start']), fmt_t(first['end']),
-            '%s · %s' % (o['code'], o['group_code_snapshot']), fmt_t(o['start_time']), fmt_t(o['end_time']), o['room'], why, more))
+        names = first.get('names', ())
+        kind = first['kind']
+        if kind == 'teacher':
+            why = _('same teacher {name}', name=o['teacher_name'] or '')
+        elif kind == 'room':
+            why = _('same room {room}', room=o['room'])
+        elif kind == 'student':
+            why = _n('shared student {names}', 'shared students {names}', len(names),
+                     names=', '.join(names[:3]) + (' …' if len(names) > 3 else ''))
+        else:
+            why = _('two classes of the same course at the same time')
+        more = ' ' + _n('and {n} more week', 'and {n} more weeks', len(items) - 1) if len(items) > 1 else ''
+        lines.append(_('{course} {day} {start}–{end} overlaps {other} {other_start}–{other_end}, room {room} ({why})',
+                       course=first['label'], day=fmt_day(first['date']), start=fmt_t(first['start']), end=fmt_t(first['end']),
+                       other='%s · %s' % (o['code'], o['group_code_snapshot']), other_start=fmt_t(o['start_time']),
+                       other_end=fmt_t(o['end_time']), room=o['room'], why=why) + more)
     text = '; '.join(lines[:limit])
     if len(lines) > limit:
-        text += '; and %d more clash%s' % (len(lines) - limit, '' if len(lines) - limit == 1 else 'es')
+        text += '; ' + _n('and {n} more clash', 'and {n} more clashes', len(lines) - limit)
     return text
 
 
@@ -167,13 +178,13 @@ SESSION_ROWS = 'SELECT ' + SESSION_COLS + SESSION_FROM
 def schedule_reason(o):
     """Why the timetable of an offering cannot be changed, or None. A draft semester can be prepared."""
     if o['semester_status'] == 'closed':
-        return 'The semester is closed. Its schedule is read-only.'
+        return N_('The semester is closed. Its schedule is read-only.')
     if o['status'] != 'active':
-        return 'This course is archived. Its schedule is read-only.'
+        return N_('This course is archived. Its schedule is read-only.')
     if o['archived_at'] is not None:
-        return 'The subject is archived. Its schedule is read-only.'
+        return N_('The subject is archived. Its schedule is read-only.')
     if o['group_id'] is None or o['group_deleted_at'] is not None:
-        return 'The group of this course was deleted. Its schedule is read-only.'
+        return N_('The group of this course was deleted. Its schedule is read-only.')
     return None
 
 
@@ -477,12 +488,12 @@ def entry_block(o, cs, today=None):
     """Why attendance cannot be recorded or corrected for this class right now, or None."""
     today = today or date.today()
     if cs['status'] == 'cancelled':
-        return 'This class is cancelled. Attendance cannot be recorded for it.'
+        return _('This class is cancelled. Attendance cannot be recorded for it.')
     reason = writable_reason(o)
     if reason:
-        return reason.replace('Grades are', 'Attendance is')
+        return _(reason.replace('Grades are', 'Attendance is'))
     if cs['session_date'] > today:
-        return 'This class is on %s. Attendance can be recorded from the day of the class.' % fmt_day(cs['session_date'])
+        return _('This class is on {date}. Attendance can be recorded from the day of the class.', date=fmt_day(cs['session_date']))
     return None
 
 
@@ -496,14 +507,14 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
     def load_offering(c, oid, lock=False):
         o = c.execute(OFFERING_SQL + (' FOR UPDATE OF o' if lock else ''), (oid,)).fetchone()
         if not o:
-            raise HTTPException(404, 'Course not found')
+            raise HTTPException(404, _('Course not found'))
         return o
 
     def editor_url(oid):
         return '/academic/schedule/%d' % oid
 
-    def conflict_error(conflicts, back, prefix='Not saved: '):
-        raise FormError(409, prefix + describe_conflicts(conflicts), back)
+    def conflict_error(conflicts, back, prefix=N_('Not saved:')):
+        raise FormError(409, _(prefix) + ' ' + describe_conflicts(conflicts), back)
 
     # ------------------------------------------------------------ admin: overview
     @app.get('/academic/schedule')
@@ -524,7 +535,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                     FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id LEFT JOIN users t ON t.id=o.teacher_id
                     WHERE o.semester_id=%s AND o.status='active' ORDER BY sub.code, o.group_code_snapshot''', (chosen['id'],)).fetchall()
             table = semester_timetable(c, u, chosen['id']) if chosen else None
-        return view(req, 'schedule_overview', heading='Schedule', semesters=semesters, sem=chosen, rows=rows, table=table,
+        return view(req, 'schedule_overview', heading=_('Schedule'), semesters=semesters, sem=chosen, rows=rows, table=table,
                     class_types=CLASS_TYPES)
 
     # ------------------------------------------------------------ admin: editor
@@ -545,7 +556,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
             planned = c.execute('SELECT contact_hours FROM subjects WHERE id=%s', (o['subject_id'],)).fetchone()['contact_hours']
         scheduled_min = sum(minutes_of(s['end_time']) - minutes_of(s['start_time']) for s in sessions if s['status'] == 'scheduled')
         teaching_end = sem['start_date'] + timedelta(days=sem['teaching_weeks'] * 7 - 1) if sem['teaching_weeks'] else None
-        return view(req, 'schedule_editor', heading='Schedule', offering=o, sem=sem, slots=slots, sessions=sessions,
+        return view(req, 'schedule_editor', heading=_('Schedule'), offering=o, sem=sem, slots=slots, sessions=sessions,
                     students=len(roster), planned=planned, scheduled_min=scheduled_min, teaching_end=teaching_end,
                     reason=schedule_reason(o), weekdays=WEEKDAYS, class_types=CLASS_TYPES, patterns=PATTERNS)
 
@@ -565,7 +576,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
         try:
             offering_id, slot_id = int(form.get('offering_id') or 0), int(form.get('slot_id') or 0)
         except ValueError:
-            raise FormError(400, 'Choose a course.', '/academic/schedule')
+            raise FormError(400, _('Choose a course.'), '/academic/schedule')
         back = editor_url(offering_id)
         data = {k: str(form.get(k, '')) for k in ('weekday', 'start_time', 'end_time', 'room', 'class_type', 'week_from',
                                                   'week_to', 'week_pattern')}
@@ -575,18 +586,18 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                 o = load_offering(c, offering_id, lock=True)
                 lock_semester(c, o['semester_id'])
                 if schedule_reason(o):
-                    raise FormError(409, schedule_reason(o), back)
+                    raise FormError(409, _(schedule_reason(o)), back)
                 sem = c.execute('SELECT * FROM semesters WHERE id=%s', (o['semester_id'],)).fetchone()
                 f = slot_fields(data, sem, back)
                 slot = c.execute("SELECT * FROM class_slots WHERE id=%s AND offering_id=%s AND status='active' FOR UPDATE",
                                  (slot_id, offering_id)).fetchone() if slot_id else None
                 if slot_id and not slot:
-                    raise FormError(404, 'That class slot no longer exists.', back)
+                    raise FormError(404, _('That class slot no longer exists.'), back)
                 dup = c.execute('''SELECT id FROM class_slots WHERE offering_id=%s AND weekday=%s AND start_time=%s AND week_from=%s
                     AND week_to=%s AND week_pattern=%s AND status='active' AND id<>%s''',
                                 (offering_id, f['weekday'], f['start'], f['week_from'], f['week_to'], f['pattern'], slot_id)).fetchone()
                 if dup:
-                    notice(req, 'This slot already exists; nothing was added again.')
+                    notice(req, _('This slot already exists; nothing was added again.'))
                     return go(back)
                 proposed = {'id': slot_id, 'offering_id': offering_id, 'status': 'active', 'weekday': f['weekday'],
                             'start_time': f['start'], 'end_time': f['end'], 'room': f['room'], 'class_type': f['class_type'],
@@ -613,12 +624,13 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                     offering_label(o), SHORT_DAYS[f['weekday']], fmt_t(f['start']), fmt_t(f['end']), f['room'], f['week_from'],
                     f['week_to'], f['pattern'], stats['created'], stats['updated'], stats['removed']))
         except UniqueViolation:
-            notice(req, 'This slot already exists; nothing was added again.')
+            notice(req, _('This slot already exists; nothing was added again.'))
             return go(back)
-        msg = 'Slot saved: %d class%s created, %d updated, %d removed.' % (
-            stats['created'], '' if stats['created'] == 1 else 'es', stats['updated'], stats['removed'])
+        msg = _n('Slot saved: {n} class created, {updated} updated, {removed} removed.',
+                 'Slot saved: {n} classes created, {updated} updated, {removed} removed.',
+                 stats['created'], updated=stats['updated'], removed=stats['removed'])
         if stats['kept']:
-            msg += ' %d class(es) with recorded attendance or moved by an administrator were left as they are.' % stats['kept']
+            msg += ' ' + _('{n} class(es) with recorded attendance or moved by an administrator were left as they are.', n=stats['kept'])
         notice(req, msg)
         return go(back)
 
@@ -634,29 +646,31 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
         with db() as c:
             slot = c.execute('SELECT * FROM class_slots WHERE id=%s FOR UPDATE', (slot_id,)).fetchone()
             if not slot:
-                raise FormError(404, 'That class slot no longer exists.', '/academic/schedule')
+                raise FormError(404, _('That class slot no longer exists.'), '/academic/schedule')
             back = editor_url(slot['offering_id'])
             o = load_offering(c, slot['offering_id'], lock=True)
             lock_semester(c, o['semester_id'])
             if slot['status'] == 'removed':
-                notice(req, 'The slot was already removed.')
+                notice(req, _('The slot was already removed.'))
                 return go(back)
             if schedule_reason(o):
-                raise FormError(409, schedule_reason(o), back)
+                raise FormError(409, _(schedule_reason(o)), back)
             sem = c.execute('SELECT * FROM semesters WHERE id=%s', (o['semester_id'],)).fetchone()
             c.execute("UPDATE class_slots SET status='removed',updated_by=%s,updated_at=%s WHERE id=%s", (u['id'], now(), slot_id))
             stats = sync_slot(c, dict(slot, status='removed'), sem, u['id'], now())
             audit(c, u['id'], 'schedule.slot_removed', slot_id, '%s: %s %s–%s: %d class(es) removed, %d kept with attendance' % (
                 offering_label(o), SHORT_DAYS[slot['weekday']], fmt_t(slot['start_time']), fmt_t(slot['end_time']),
                 stats['removed'], stats['kept']))
-        notice(req, 'Slot removed with %d upcoming class(es). %s' % (
-            stats['removed'], '%d class(es) with recorded attendance were kept as recorded.' % stats['kept'] if stats['kept'] else ''))
+        msg = _('Slot removed with {removed} upcoming class(es).', removed=stats['removed'])
+        if stats['kept']:
+            msg += ' ' + _('{n} class(es) with recorded attendance were kept as recorded.', n=stats['kept'])
+        notice(req, msg)
         return go(back)
 
     def load_session(c, session_id, lock=True):
         cs = c.execute('SELECT * FROM class_sessions WHERE id=%s' + (' FOR UPDATE' if lock else ''), (session_id,)).fetchone()
         if not cs:
-            raise FormError(404, 'That class no longer exists.', '/academic/schedule')
+            raise FormError(404, _('That class no longer exists.'), '/academic/schedule')
         return cs
 
     @app.post('/academic/schedule/session/status')
@@ -667,7 +681,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
         u = require(req, 'admin')
         action, reason = str(form.get('action', '')), str(form.get('reason', '')).strip()
         if action not in ('cancel', 'restore') or len(reason) > 200:
-            raise FormError(400, 'Choose Cancel or Restore (reason up to 200 characters).', '/academic/schedule')
+            raise FormError(400, _('Choose Cancel or Restore (reason up to 200 characters).'), '/academic/schedule')
         try:
             session_id = int(form.get('session_id') or 0)
         except ValueError:
@@ -678,32 +692,34 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
             o = load_offering(c, cs['offering_id'], lock=True)
             lock_semester(c, o['semester_id'])
             if schedule_reason(o):
-                raise FormError(409, schedule_reason(o), back)
+                raise FormError(409, _(schedule_reason(o)), back)
             if action == 'cancel':
                 if cs['status'] == 'cancelled':
-                    notice(req, 'This class is already cancelled.')
+                    notice(req, _('This class is already cancelled.'))
                     return go(back)
                 c.execute("UPDATE class_sessions SET status='cancelled',cancel_reason=%s,updated_by=%s,updated_at=%s WHERE id=%s",
                           (reason, u['id'], now(), session_id))
                 kept = c.execute('''SELECT COUNT(*) n FROM attendance_records r JOIN attendance_sessions a ON a.id=r.session_id
                     WHERE a.class_session_id=%s''', (session_id,)).fetchone()['n']
                 audit(c, u['id'], 'schedule.session_cancelled', session_id, '%s %s %s–%s%s' % (
-                    offering_label(o), fmt_day(cs['session_date']), fmt_t(cs['start_time']), fmt_t(cs['end_time']),
+                    offering_label(o), fmt_day(cs['session_date'], 'en'), fmt_t(cs['start_time']), fmt_t(cs['end_time']),
                     ': ' + reason if reason else ''))
-                notice(req, 'Class on %s cancelled.%s' % (fmt_day(cs['session_date']),
-                                                          ' %d recorded mark(s) are kept.' % kept if kept else ''))
+                msg = _('Class on {date} cancelled.', date=fmt_day(cs['session_date']))
+                if kept:
+                    msg += ' ' + _('{n} recorded mark(s) are kept.', n=kept)
+                notice(req, msg)
             else:
                 if cs['status'] == 'scheduled':
-                    notice(req, 'This class is not cancelled.')
+                    notice(req, _('This class is not cancelled.'))
                     return go(back)
                 conflicts = find_conflicts(c, o, [{'date': cs['session_date'], 'start': cs['start_time'], 'end': cs['end_time'],
                                                    'room': cs['room']}], exclude_ids=[session_id])
                 if conflicts:
-                    conflict_error(conflicts, back, 'Not restored: ')
+                    conflict_error(conflicts, back, N_('Not restored:'))
                 c.execute("UPDATE class_sessions SET status='scheduled',cancel_reason='',updated_by=%s,updated_at=%s WHERE id=%s",
                           (u['id'], now(), session_id))
-                audit(c, u['id'], 'schedule.session_restored', session_id, '%s %s' % (offering_label(o), fmt_day(cs['session_date'])))
-                notice(req, 'Class on %s restored.' % fmt_day(cs['session_date']))
+                audit(c, u['id'], 'schedule.session_restored', session_id, '%s %s' % (offering_label(o), fmt_day(cs['session_date'], 'en')))
+                notice(req, _('Class on {date} restored.', date=fmt_day(cs['session_date'])))
         return go(back)
 
     @app.post('/academic/schedule/session/move')
@@ -722,33 +738,32 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
             o = load_offering(c, cs['offering_id'], lock=True)
             lock_semester(c, o['semester_id'])
             if schedule_reason(o):
-                raise FormError(409, schedule_reason(o), back)
+                raise FormError(409, _(schedule_reason(o)), back)
             if cs['status'] == 'cancelled':
-                raise FormError(409, 'This class is cancelled. Restore it before moving it.', back)
+                raise FormError(409, _('This class is cancelled. Restore it before moving it.'), back)
             sem = c.execute('SELECT * FROM semesters WHERE id=%s', (o['semester_id'],)).fetchone()
             try:
                 new_date = date.fromisoformat(str(form.get('session_date', '')).strip())
                 start, end = parse_time(form.get('start_time'), 'start time'), parse_time(form.get('end_time'), 'end time')
             except ValueError as e:
-                raise FormError(400, str(e) if 'HH:MM' in str(e) else 'Enter a valid date.', back)
+                raise FormError(400, (str(e) if 'HH:MM' in str(e) else _('Enter a valid date.')), back)
             length = minutes_of(end) - minutes_of(start)
             if not MIN_MINUTES <= length <= MAX_MINUTES:
-                raise FormError(400, 'A class lasts %d minutes to %d hours and must end after it starts.' % (MIN_MINUTES, MAX_MINUTES // 60), back)
+                raise FormError(400, _('A class lasts {min} minutes to {max} hours and must end after it starts.', min=MIN_MINUTES, max=MAX_MINUTES // 60), back)
             if not sem['teaching_weeks']:
-                raise FormError(409, 'Set the number of teaching weeks of the semester first.', back)
+                raise FormError(409, _('Set the number of teaching weeks of the semester first.'), back)
             last = sem['start_date'] + timedelta(days=sem['teaching_weeks'] * 7 - 1)
             if not sem['start_date'] <= new_date <= last:
-                raise FormError(400, 'Classes take place within the teaching weeks (%s – %s). The final exam period is separate.' % (
-                    sem['start_date'], last), back)
+                raise FormError(400, _('Classes take place within the teaching weeks ({start_date} – {last}). The final exam period is separate.', start_date=sem['start_date'], last=last), back)
             room = re.sub(r'\s+', ' ', str(form.get('room', '')).strip()) or cs['room']
             if len(room) > 40:
-                raise FormError(400, 'Room must be at most 40 characters.', back)
+                raise FormError(400, _('Room must be at most 40 characters.'), back)
             if (new_date, start, end, room) == (cs['session_date'], cs['start_time'], cs['end_time'], cs['room']):
-                notice(req, 'The class is already at that time.')
+                notice(req, _('The class is already at that time.'))
                 return go(back)
             conflicts = find_conflicts(c, o, [{'date': new_date, 'start': start, 'end': end, 'room': room}], exclude_ids=[session_id])
             if conflicts:
-                conflict_error(conflicts, back, 'Not moved: ')
+                conflict_error(conflicts, back, N_('Not moved:'))
             orig = (cs['original_date'], cs['original_start'], cs['original_end']) if cs['moved'] else (
                 cs['session_date'], cs['start_time'], cs['end_time'])
             back_home = (new_date, start, end) == orig
@@ -762,14 +777,16 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                     AND lesson_no=%s AND id<>%s''', (cs['offering_id'], new_date, att['lesson_no'], att['id'])).fetchone() \
                     else free_lesson_no(c, cs['offering_id'], new_date, att['id'])
                 if no is None:
-                    raise FormError(409, 'No free lesson number on %s for the attendance sheet.' % new_date, back)
+                    raise FormError(409, _('No free lesson number on {new_date} for the attendance sheet.', new_date=new_date), back)
                 c.execute('UPDATE attendance_sessions SET lesson_date=%s,lesson_no=%s,updated_by=%s,updated_at=%s WHERE id=%s',
                           (new_date, no, u['id'], now(), att['id']))
             audit(c, u['id'], 'schedule.session_moved', session_id, '%s: %s %s–%s → %s %s–%s' % (
-                offering_label(o), fmt_day(cs['session_date']), fmt_t(cs['start_time']), fmt_t(cs['end_time']),
-                fmt_day(new_date), fmt_t(start), fmt_t(end)))
-        notice(req, 'Class moved to %s %s–%s.%s' % (fmt_day(new_date), fmt_t(start), fmt_t(end),
-                                                    ' Its attendance moved with it.' if att else ''))
+                offering_label(o), fmt_day(cs['session_date'], 'en'), fmt_t(cs['start_time']), fmt_t(cs['end_time']),
+                fmt_day(new_date, 'en'), fmt_t(start), fmt_t(end)))
+        msg = _('Class moved to {date} {start}–{end}.', date=fmt_day(new_date), start=fmt_t(start), end=fmt_t(end))
+        if att:
+            msg += ' ' + _('Its attendance moved with it.')
+        notice(req, msg)
         return go(back)
 
     # --------------------------------------------------- teacher / student: schedule
@@ -784,14 +801,14 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                 kids = c.execute('''SELECT s.id, s.full_name FROM parent_links l JOIN users s ON s.id=l.student_id
                     WHERE l.parent_id=%s AND s.role='student' ORDER BY s.full_name, s.id''', (u['id'],)).fetchall()
                 if not kids:
-                    return view(req, 'message', heading='No linked child',
-                                message='Ask your student to create an invitation code in SmartTrack. Their schedule appears here.',
+                    return view(req, 'message', heading=_('No linked child'),
+                                message=_('Ask your student to create an invitation code in SmartTrack. Their schedule appears here.'),
                                 next_url='/dashboard')
                 student = next((k for k in kids if k['id'] == child), kids[0])
             semesters = timetable_semesters(c, u, student['id'] if student else None)
             sem = perf.pick_semester(c, semesters, semester)
             table = semester_timetable(c, u, sem['id'], student['id'] if student else None) if sem else None
-        return view(req, 'my_schedule', heading='Schedule', semesters=semesters, sem=sem, table=table, kids=kids,
+        return view(req, 'my_schedule', heading=_('Schedule'), semesters=semesters, sem=sem, table=table, kids=kids,
                     student=student, class_types=CLASS_TYPES)
 
     # ------------------------------------------------- teacher: attendance of a class
@@ -809,14 +826,14 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
     def session_page(req: Request, session_id: int):
         u = require(req)
         if u['role'] not in ('teacher', 'admin'):
-            raise HTTPException(403, 'Not permitted')
+            raise HTTPException(403, _('Not permitted'))
         with db() as c:
             cs = c.execute('SELECT * FROM class_sessions WHERE id=%s', (session_id,)).fetchone()
             if not cs:
-                raise HTTPException(404, 'Class not found')
+                raise HTTPException(404, _('Class not found'))
             o, att, records = session_context(c, cs)
             if u['role'] == 'teacher' and o['teacher_id'] != u['id']:
-                raise HTTPException(403, 'Only the teacher assigned to this course can open its classes.')
+                raise HTTPException(403, _('Only the teacher assigned to this course can open its classes.'))
             roster = perf.offering_roster(c, cs['offering_id'])
             listed = {s['id'] for s in roster}
             former = [r for r in records.values() if r['student_id'] not in listed]
@@ -825,7 +842,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                 LEFT JOIN users e ON e.id=v.editor_id WHERE r.session_id=%s ORDER BY v.id DESC''',
                                 (att['id'],)).fetchall() if att else []
         block = entry_block(o, cs)
-        return view(req, 'session_attendance', heading='Attendance', cs=cs, offering=o, roster=roster, records=records,
+        return view(req, 'session_attendance', heading=_('Attendance'), cs=cs, offering=o, roster=roster, records=records,
                     former=former, history=history, block=block, can_edit=u['role'] == 'teacher' and block is None,
                     statuses=perf.ATTENDANCE_STATUSES, week=monday_of(cs['session_date']).isoformat(), day_label=fmt_day(cs['session_date']),
                     type_label=CLASS_TYPES[cs['class_type']])
@@ -844,34 +861,34 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                 try:
                     sid = int(key[7:])
                 except ValueError:
-                    raise FormError(400, 'The form is incomplete. Reload the page and try again.', back)
+                    raise FormError(400, _('The form is incomplete. Reload the page and try again.'), back)
                 value = str(value).strip()
                 if value:
                     if value not in perf.ATTENDANCE_STATUSES:
-                        raise FormError(400, 'Only Present, Absent or Excused are allowed.', back)
+                        raise FormError(400, _('Only Present, Absent or Excused are allowed.'), back)
                     marks[sid] = value
         t = now()
         with db() as c:
             cs = c.execute('SELECT * FROM class_sessions WHERE id=%s FOR UPDATE', (session_id,)).fetchone()
             if not cs:
-                raise FormError(404, 'That class no longer exists.', '/academic/my-schedule')
+                raise FormError(404, _('That class no longer exists.'), '/academic/my-schedule')
             o = load_offering(c, cs['offering_id'], lock=True)
             if o['teacher_id'] != u['id']:
-                raise HTTPException(403, 'Only the teacher assigned to this course can record attendance.')
+                raise HTTPException(403, _('Only the teacher assigned to this course can record attendance.'))
             block = entry_block(o, cs)
             if block:
-                raise FormError(409, block, back)
+                raise FormError(409, _(block), back)
             if not marks:
-                raise FormError(400, 'Choose Present, Absent or Excused for at least one student.', back)
+                raise FormError(400, _('Choose Present, Absent or Excused for at least one student.'), back)
             on_roster = {s['id'] for s in perf.offering_roster(c, cs['offering_id'])}
             if any(sid not in on_roster for sid in marks):
-                raise HTTPException(403, 'Student is not on this course roster.')
+                raise HTTPException(403, _('Student is not on this course roster.'))
             att = c.execute('SELECT * FROM attendance_sessions WHERE class_session_id=%s FOR UPDATE', (session_id,)).fetchone()
             first = att is None
             if first:
                 no = free_lesson_no(c, cs['offering_id'], cs['session_date'])
                 if no is None:
-                    raise FormError(409, 'No free lesson number on %s for this course.' % cs['session_date'], back)
+                    raise FormError(409, _('No free lesson number on {session_date} for this course.', session_date=cs['session_date']), back)
                 att = c.execute('''INSERT INTO attendance_sessions(offering_id,lesson_date,lesson_no,topic,created_by,created_at,
                     updated_by,updated_at,class_session_id) VALUES(%s,%s,%s,'',%s,%s,%s,%s,%s) RETURNING id''',
                                 (cs['offering_id'], cs['session_date'], no, u['id'], t, u['id'], t, session_id)).fetchone()
@@ -897,8 +914,8 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                           o['subject_code'], o['group_code_snapshot'], cs['session_date'], fmt_t(cs['start_time']),
                           fmt_t(cs['end_time']), counts['present'], counts['absent'], counts['excused']))
         if not created and not changed:
-            notice(req, 'No changes to save.')
+            notice(req, _('No changes to save.'))
         else:
-            notice(req, 'Attendance saved: %d new mark%s%s.' % (created, '' if created == 1 else 's',
-                                                               ', %d corrected' % changed if changed else ''))
+            notice(req, _n('Attendance saved: {n} new mark', 'Attendance saved: {n} new marks', created)
+                   + (', ' + _('{n} corrected', n=changed) if changed else '') + '.')
         return go(back)

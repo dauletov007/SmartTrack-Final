@@ -155,7 +155,7 @@ def test_semester_create_status_close_reopen_and_audit():
     assert 'semester.closed' in actions and 'semester.reopened' in actions
     assert 'Spring 2026' in q1("SELECT details FROM audit WHERE action='semester.reopened'")['details']
     page = a.get('/academic/semesters').text
-    assert 'Spring 2026' in page and 'Reopened' in page
+    assert 'Spring 2026' in page and 'Semester reopened' in page   # activity label (was the raw code, capitalized)
 
 
 # --------------------------------------------------------------------------- US10 groups

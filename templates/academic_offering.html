@@ -2,234 +2,234 @@
 {% set o = offering %}
 {% set nav_active = 'courses' %}{% set page_title = o.subject_name %}
 {% set base = '/academic/offering/%d' % o.id %}
-{% block crumbs %}<a href="{{'/academic/courses' if user.role=='admin' else '/academic'}}">{{'Courses' if user.role=='admin' else 'My Courses'}}</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{o.group_code_snapshot}}</span>{% endblock %}
+{% block crumbs %}<a href="{{'/academic/courses' if user.role=='admin' else '/academic'}}">{{_('Courses') if user.role=='admin' else _('My Courses')}}</a><span class="sep">/</span><span class="here">{{o.subject_code}} · {{o.group_code_snapshot}}</span>{% endblock %}
 {% block page %}
 <div class="page-head">
   <div>
     <h1 class="page-title">{{o.subject_name}}</h1>
     <div class="page-meta">
       <span class="chip"><span class="code" style="background:none;padding:0">{{o.subject_code}}</span></span>
-      <span class="chip">{{ ui.icon('users') }}Group <strong>{{o.group_code_snapshot}}</strong>{% if o.group_deleted_at %}&nbsp;(deleted){% endif %}</span>
+      <span class="chip">{{ ui.icon('users') }}{{ _('Group') }} <strong>{{o.group_code_snapshot}}</strong>{% if o.group_deleted_at %}&nbsp;{{ _('(deleted)') }}{% endif %}</span>
       <span class="chip">{{ ui.icon('calendar') }}{{o.label}}&nbsp;{{ ui.semester_badge(o.semester_status) }}</span>
-      <span class="chip">{{ ui.icon('teacher') }}{{o.teacher_name or 'No teacher'}}</span>
-      {% if o.status=='archived' %}{{ ui.status('archived','course archived') }}{% endif %}
+      <span class="chip">{{ ui.icon('teacher') }}{{o.teacher_name or _('No teacher')}}</span>
+      {% if o.status=='archived' %}{{ ui.status('archived',_('course archived')) }}{% endif %}
     </div>
   </div>
   {% if staff %}<div class="page-actions">
-    {% if user.role=='admin' %}<a class="btn" href="/academic/courses?q={{o.subject_code|urlencode}}">{{ ui.icon('swap') }}Manage in Courses</a>{% endif %}
+    {% if user.role=='admin' %}<a class="btn" href="/academic/courses?q={{o.subject_code|urlencode}}">{{ ui.icon('swap') }}{{ _('Manage in Courses') }}</a>{% endif %}
   </div>{% endif %}
 </div>
-{% if readonly_reason and (staff or own) %}<div class="banner">{{ ui.icon('lock') }}<span>{{readonly_reason}}</span></div>{% endif %}
+{% if readonly_reason and (staff or own) %}<div class="banner">{{ ui.icon('lock') }}<span>{{ _(readonly_reason) }}</span></div>{% endif %}
 
 {% if not staff %}
 {# ---------------- Student view ---------------- #}
 {% set graded = own|selectattr('grade_id')|list %}
-<nav class="tabs" aria-label="Course sections">
-  <a class="tab {{'active' if tab=='overview'}}" href="{{base}}">Overview</a>
-  <a class="tab {{'active' if tab=='assessments'}}" href="{{base}}?tab=assessments">Assessments <span class="pill-count">{{own|length}}</span></a>
-  <a class="tab {{'active' if tab=='grades'}}" href="{{base}}?tab=grades">Grades <span class="pill-count">{{graded|length}}</span></a>
-  <a class="tab {{'active' if tab=='attendance'}}" href="{{base}}?tab=attendance">Attendance <span class="pill-count">{{course.attendance|pct}}</span></a>
+<nav class="tabs" aria-label="{{ _('Course sections') }}">
+  <a class="tab {{'active' if tab=='overview'}}" href="{{base}}">{{ _('Overview') }}</a>
+  <a class="tab {{'active' if tab=='assessments'}}" href="{{base}}?tab=assessments">{{ _('Assessments') }} <span class="pill-count">{{own|length}}</span></a>
+  <a class="tab {{'active' if tab=='grades'}}" href="{{base}}?tab=grades">{{ _('Grades') }} <span class="pill-count">{{graded|length}}</span></a>
+  <a class="tab {{'active' if tab=='attendance'}}" href="{{base}}?tab=attendance">{{ _('Attendance') }} <span class="pill-count">{{course.attendance|pct}}</span></a>
 </nav>
 {% if tab=='overview' %}
 <div class="grid main-side">
-  <section class="card"><div class="card-head"><h2 class="card-title">About this course</h2></div>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ _('About this course') }}</h2></div>
     <div class="card-body"><dl class="kv">
-      <dt>Subject</dt><dd>{{o.subject_name}}</dd><dt>Code</dt><dd>{{o.subject_code}}</dd><dt>Teacher</dt><dd>{{o.teacher_name or '—'}}</dd>
-      <dt>Group</dt><dd>{{o.group_code_snapshot}}</dd><dt>Semester</dt><dd>{{o.label}} · {{o.start_date.strftime('%d %b')}} – {{o.end_date.strftime('%d %b %Y')}}</dd>
-      {% if o.description %}<dt>Description</dt><dd style="font-weight:400">{{o.description}}</dd>{% endif %}</dl></div></section>
-  <section class="card"><div class="card-head"><h2 class="card-title">Progress</h2></div>
+      <dt>{{ _('Subject') }}</dt><dd>{{o.subject_name}}</dd><dt>{{ _('Code') }}</dt><dd>{{o.subject_code}}</dd><dt>{{ _('Teacher') }}</dt><dd>{{o.teacher_name or '—'}}</dd>
+      <dt>{{ _('Group') }}</dt><dd>{{o.group_code_snapshot}}</dd><dt>{{ _('Semester') }}</dt><dd>{{o.label}} · {{o.start_date|ldate('%d %b')}} – {{o.end_date|ldate('%d %b %Y')}}</dd>
+      {% if o.description %}<dt>{{ _('Description') }}</dt><dd style="font-weight:400">{{o.description}}</dd>{% endif %}</dl></div></section>
+  <section class="card"><div class="card-head"><h2 class="card-title">{{ _('Progress') }}</h2></div>
     <div class="card-body"><div class="stats" style="grid-template-columns:1fr 1fr;margin:0">
-      <a class="stat" href="{{base}}?tab=assessments"><span class="stat-label">Assessments</span><span class="stat-value">{{own|length}}</span></a>
-      <a class="stat" href="{{base}}?tab=grades"><span class="stat-label">Graded</span><span class="stat-value">{{graded|length}}</span></a></div>
+      <a class="stat" href="{{base}}?tab=assessments"><span class="stat-label">{{ _('Assessments') }}</span><span class="stat-value">{{own|length}}</span></a>
+      <a class="stat" href="{{base}}?tab=grades"><span class="stat-label">{{ _('Graded') }}</span><span class="stat-value">{{graded|length}}</span></a></div>
       <div class="mt-18">{{ pf.course_grade(course) }}</div>{{ pf.state_note(course) }}</div></section>
 </div>
 {% elif tab=='assessments' %}
-<section class="card">{% if own %}<div class="table-wrap"><table class="table"><thead><tr><th>Assessment</th><th>Category</th><th class="num">Max score</th><th class="num">Weight</th><th>Status</th></tr></thead><tbody>
-  {% for a in own %}<tr><td><span class="strong">{{a.title}}</span>{% if a.description %}<span class="sub pre-line">{{a.description}}</span>{% endif %}</td><td>{{a.category|category}}</td><td class="num">{{a.max_score|num}}</td><td class="num">{{ (a.weight|num ~ '%') if a.weight is not none else '—' }}</td><td>{% if a.grade_id %}{{ ui.status('approved','graded') }}{% else %}{{ ui.status('draft','not graded yet') }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty('No assessments yet', 'Your teacher has not published any assessments.', 'clipboard') }}{% endif %}</section>
+<section class="card">{% if own %}<div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Assessment') }}</th><th>{{ _('Category') }}</th><th class="num">{{ _('Max score') }}</th><th class="num">{{ _('Weight') }}</th><th>{{ _('Status') }}</th></tr></thead><tbody>
+  {% for a in own %}<tr><td><span class="strong">{{a.title}}</span>{% if a.description %}<span class="sub pre-line">{{a.description}}</span>{% endif %}</td><td>{{a.category|category}}</td><td class="num">{{a.max_score|num}}</td><td class="num">{{ (a.weight|num ~ '%') if a.weight is not none else '—' }}</td><td>{% if a.grade_id %}{{ ui.status('approved',_('graded')) }}{% else %}{{ ui.status('draft',_('not graded yet')) }}{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty(_('No assessments yet'), _('Your teacher has not published any assessments.'), 'clipboard') }}{% endif %}</section>
 {% elif tab=='attendance' %}
 {% if course.low_attendance %}{{ pf.attendance_warnings({'attendance_alerts':[course]}) }}{% endif %}
 <section class="stats four">
-  <div class="stat"><span class="stat-label">Absence</span><span class="stat-value" {% if course.absence.retake %}style="color:var(--bad)"{% endif %}>{{course.absence.percent or '—'}}</span><span class="stat-note">{{ course.absence.hours or course.absence.label }}</span></div>
-  <div class="stat"><span class="stat-label">Present</span><span class="stat-value">{{course.att.present}}</span></div>
-  <div class="stat"><span class="stat-label">Absent</span><span class="stat-value">{{course.att.absent}}</span></div>
-  <div class="stat"><span class="stat-label">Excused</span><span class="stat-value">{{course.att.excused}}</span><span class="stat-note">not counted</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Absence') }}</span><span class="stat-value" {% if course.absence.retake %}style="color:var(--bad)"{% endif %}>{{course.absence.percent or '—'}}</span><span class="stat-note">{{ course.absence.hours or course.absence.label }}</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Present') }}</span><span class="stat-value">{{course.att.present}}</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Absent') }}</span><span class="stat-value">{{course.att.absent}}</span></div>
+  <div class="stat"><span class="stat-label">{{ _('Excused') }}</span><span class="stat-value">{{course.att.excused}}</span><span class="stat-note">{{ _('not counted') }}</span></div>
 </section>
-<section class="card">{% if course.lessons %}<div class="table-wrap"><table class="table"><thead><tr><th>Lesson date</th><th class="num">Lesson</th><th>Status</th></tr></thead><tbody>
-  {% for l in course.lessons|reverse %}<tr><td>{{l.lesson_date.strftime('%a %d %b %Y')}}</td><td class="num">{{l.lesson_no}}</td><td>{{ pf.att_badge(l.status) }}</td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty('No attendance recorded yet', '', 'check-square') }}{% endif %}</section>
+<section class="card">{% if course.lessons %}<div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Lesson date') }}</th><th class="num">{{ _('Lesson') }}</th><th>{{ _('Status') }}</th></tr></thead><tbody>
+  {% for l in course.lessons|reverse %}<tr><td>{{l.lesson_date|ldate('%a %d %b %Y')}}</td><td class="num">{{l.lesson_no}}</td><td>{{ pf.att_badge(l.status) }}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty(_('No attendance recorded yet'), '', 'check-square') }}{% endif %}</section>
 {% else %}
-<section class="card">{% if own %}<div class="table-wrap"><table class="table"><thead><tr><th>Assessment</th><th>Category</th><th>Date</th><th class="num">Score</th><th class="num"><span class="sr-only">History</span></th></tr></thead><tbody>
+<section class="card">{% if own %}<div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Assessment') }}</th><th>{{ _('Category') }}</th><th>{{ _('Date') }}</th><th class="num">{{ _('Score') }}</th><th class="num"><span class="sr-only">{{ _('History') }}</span></th></tr></thead><tbody>
   {% for a in own %}<tr><td class="strong">{{a.title}}</td><td>{{a.category|category}}</td><td class="small muted">{{a.updated_at|dt if a.grade_id else '—'}}</td><td class="num">{{ ui.score(a.score if a.grade_id else none, a.max_score) }}</td>
-    <td class="num">{% if a.grade_id and a.revisions %}<a class="btn ghost sm" href="/academic/grade/{{a.grade_id}}/history">{{ ui.icon('history') }}History</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty('No grades yet', '', 'chart') }}{% endif %}</section>
+    <td class="num">{% if a.grade_id and a.revisions %}<a class="btn ghost sm" href="/academic/grade/{{a.grade_id}}/history">{{ ui.icon('history') }}{{ _('History') }}</a>{% endif %}</td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty(_('No grades yet'), '', 'chart') }}{% endif %}</section>
 {% endif %}
 
 {% else %}
 {# ---------------- Teacher / admin view ---------------- #}
 {% set st = structure %}
-<nav class="tabs" aria-label="Course sections">
-  <a class="tab {{'active' if tab=='students'}}" href="{{base}}?tab=students">{{ ui.icon('users') }}Students <span class="pill-count">{{students|length}}</span></a>
-  <a class="tab {{'active' if tab=='prefinal'}}" href="{{base}}?tab=prefinal">{{ ui.icon('clipboard') }}Pre-Final <span class="pill-count">{{st.prefinal_allocated|num}}/60%</span></a>
-  <a class="tab {{'active' if tab=='final'}}" href="{{base}}?tab=final">{{ ui.icon('graduation') }}Final Exam <span class="pill-count">{{'40%' if final else '—'}}</span></a>
-  <a class="tab {{'active' if tab=='grades'}}" href="{{base}}?tab=grades">{{ ui.icon('table') }}Grades</a>
-  <a class="tab {{'active' if tab=='attendance'}}" href="{{base}}?tab=attendance">{{ ui.icon('check-square') }}Attendance</a>
+<nav class="tabs" aria-label="{{ _('Course sections') }}">
+  <a class="tab {{'active' if tab=='students'}}" href="{{base}}?tab=students">{{ ui.icon('users') }}{{ _('Students') }} <span class="pill-count">{{students|length}}</span></a>
+  <a class="tab {{'active' if tab=='prefinal'}}" href="{{base}}?tab=prefinal">{{ ui.icon('clipboard') }}{{ _('Pre-Final') }} <span class="pill-count">{{st.prefinal_allocated|num}}/60%</span></a>
+  <a class="tab {{'active' if tab=='final'}}" href="{{base}}?tab=final">{{ ui.icon('graduation') }}{{ _('Final Exam') }} <span class="pill-count">{{'40%' if final else '—'}}</span></a>
+  <a class="tab {{'active' if tab=='grades'}}" href="{{base}}?tab=grades">{{ ui.icon('table') }}{{ _('Grades') }}</a>
+  <a class="tab {{'active' if tab=='attendance'}}" href="{{base}}?tab=attendance">{{ ui.icon('check-square') }}{{ _('Attendance') }}</a>
 </nav>
 {% if tab in ('prefinal','final','grades') %}
 <div class="structure-bar" id="grading-structure">
-  <span class="strong">Grading structure</span>
-  <span>Pre-Final: <strong>{{st.prefinal_allocated|num}} / 60</strong> allocated{% if st.prefinal_remaining > 0 %}. {{st.prefinal_remaining|num}} remaining{% endif %}.</span>
-  <span>Final Exam: <strong>{{'40%' if final else 'missing'}}</strong></span>
-  {% if st.complete %}{{ ui.status('approved','Complete — 100%') }}{% else %}{{ ui.status('pending','Incomplete — results are provisional') }}{% endif %}
-  {% if legacy %}<span class="badge warn">{{legacy|length}} need setup</span>{% endif %}
+  <span class="strong">{{ _('Grading structure') }}</span>
+  <span>{{ _('Pre-Final:') }} <strong>{{st.prefinal_allocated|num}} / 60</strong> {{ _('allocated') }}{% if st.prefinal_remaining > 0 %}. {{ _('{n} remaining', n=st.prefinal_remaining|num) }}{% endif %}.</span>
+  <span>{{ _('Final Exam:') }} <strong>{{'40%' if final else _('missing')}}</strong></span>
+  {% if st.complete %}{{ ui.status('approved',_('Complete — 100%')) }}{% else %}{{ ui.status('pending',_('Incomplete — results are provisional')) }}{% endif %}
+  {% if legacy %}<span class="badge warn">{{ _n('{n} need setup', '{n} need setup', legacy|length) }}</span>{% endif %}
 </div>
 {% endif %}
 
-{% macro left_label(s) -%}{{ ('moved to section ' ~ s.moved_to) if s.moved_to else ('withdrawn' if s.withdrawn else 'left the group') }}{%- endmacro %}
+{% macro left_label(s) -%}{{ _('moved to section {group}', group=s.moved_to) if s.moved_to else (_('withdrawn') if s.withdrawn else _('left the group')) }}{%- endmacro %}
 {% macro row_actions(a) -%}
 <div class="actions">
-  <a class="btn sm {{'primary' if can_grade else ''}}" href="{{base}}?tab=grades&assessment={{a.id}}#grading">{{ ui.icon('table') }}{{'Enter grades' if can_grade else 'View grades'}}</a>
-  {% if can_define %}<button class="btn sm" type="button" data-open="{{'dlg-edit-final' if a.category=='final' else ('dlg-configure' if not a.category else 'dlg-edit-prefinal')}}" data-set-assessment_id="{{a.id}}" data-set-title="{{a.title}}" data-set-description="{{a.description}}" data-set-max_score="{{a.max_score|num}}" data-set-weight="{{a.weight|num if a.weight is not none else ''}}" data-set-legacy="{{a.kind|capitalize}}">{{ ui.icon('edit') }}{{'Configure' if not a.category else 'Edit'}}</button>{% endif %}
-  {% if can_define or can_delete_admin %}<button class="btn ghost sm icon-only" type="button" title="Delete" aria-label="Delete {{a.title}}" data-open="dlg-delete-assessment" data-set-assessment_id="{{a.id}}" data-set-expected_grades="{{a.grade_count}}" data-set-del_title="{{a.title}}" data-set-del_count="{{a.grade_count}}">{{ ui.icon('trash') }}</button>{% endif %}
-  {% if user.role=='admin' %}<a class="btn ghost sm" href="/academic/assessment/{{a.id}}">Details</a>{% endif %}
+  <a class="btn sm {{'primary' if can_grade else ''}}" href="{{base}}?tab=grades&assessment={{a.id}}#grading">{{ ui.icon('table') }}{{_('Enter grades') if can_grade else _('View grades')}}</a>
+  {% if can_define %}<button class="btn sm" type="button" data-open="{{'dlg-edit-final' if a.category=='final' else ('dlg-configure' if not a.category else 'dlg-edit-prefinal')}}" data-set-assessment_id="{{a.id}}" data-set-title="{{a.title}}" data-set-description="{{a.description}}" data-set-max_score="{{a.max_score|num}}" data-set-weight="{{a.weight|num if a.weight is not none else ''}}" data-set-legacy="{{ _c('assessment kind', a.kind|capitalize) }}">{{ ui.icon('edit') }}{{_('Configure') if not a.category else _('Edit')}}</button>{% endif %}
+  {% if can_define or can_delete_admin %}<button class="btn ghost sm icon-only" type="button" title="{{ _('Delete') }}" aria-label="{{ _('Delete {title}', title=a.title) }}" data-open="dlg-delete-assessment" data-set-assessment_id="{{a.id}}" data-set-expected_grades="{{a.grade_count}}" data-set-del_title="{{a.title}}" data-set-del_count="{{a.grade_count}}">{{ ui.icon('trash') }}</button>{% endif %}
+  {% if user.role=='admin' %}<a class="btn ghost sm" href="/academic/assessment/{{a.id}}">{{ _('Details') }}</a>{% endif %}
 </div>
 {%- endmacro %}
 
 {% if tab=='students' %}
 <section class="card">
-  <div class="toolbar"><label class="search">{{ ui.icon('search') }}<span class="sr-only">Search students</span><input placeholder="Search students" data-filter="#roster"></label><span class="grow"></span>
-    {% if can_enroll %}<button class="btn primary sm" type="button" data-open="dlg-enroll">{{ ui.icon('plus') }}Enroll student</button>{% else %}<span class="small muted">Rosters are managed by administrators.</span>{% endif %}</div>
-  {% if students or former %}<div class="table-wrap"><table class="table" id="roster"><thead><tr><th>Student</th><th>Email</th><th>Academic group</th><th>Enrollment</th><th class="num">Absence</th>{% if can_enroll %}<th class="num"><span class="sr-only">Actions</span></th>{% endif %}</tr></thead><tbody>
+  <div class="toolbar"><label class="search">{{ ui.icon('search') }}<span class="sr-only">{{ _('Search students') }}</span><input placeholder="{{ _('Search students') }}" data-filter="#roster"></label><span class="grow"></span>
+    {% if can_enroll %}<button class="btn primary sm" type="button" data-open="dlg-enroll">{{ ui.icon('plus') }}{{ _('Enroll student') }}</button>{% else %}<span class="small muted">{{ _('Rosters are managed by administrators.') }}</span>{% endif %}</div>
+  {% if students or former %}<div class="table-wrap"><table class="table" id="roster"><thead><tr><th>{{ _('Student') }}</th><th>{{ _('Email') }}</th><th>{{ _('Academic group') }}</th><th>{{ _('Enrollment') }}</th><th class="num">{{ _('Absence') }}</th>{% if can_enroll %}<th class="num"><span class="sr-only">{{ _('Actions') }}</span></th>{% endif %}</tr></thead><tbody>
     {% for s in students %}<tr data-row><td><div class="row"><span class="avatar">{{ ui.initials(s.full_name) }}</span><span class="strong">{{s.full_name}}</span></div></td><td class="muted">{{s.email}}</td><td>{{s.home_group or '—'}}</td>
-      <td>{% if s.enrollment_id %}{{ ui.status('current','individual') }}{% else %}<span class="muted small">group {{o.group_code_snapshot}}</span>{% endif %}</td>
-      <td class="num">{{ pf.absence_cell(absent[s.id]) if absent[s.id] else '—' }}{% if absent[s.id] and absent[s.id].retake %}<span class="sub"><span class="badge bad">Retake required</span></span>{% endif %}</td>
-      {% if can_enroll %}<td><div class="actions">{% if s.enrollment_id %}<form method="post" action="/academic/enrollment/withdraw" data-confirm="Withdraw {{s.full_name}} from {{o.subject_code}} · {{o.group_code_snapshot}}? Grades and attendance recorded here are kept." data-confirm-label="Withdraw">{{ ui.csrf_input() }}<input type="hidden" name="enrollment_id" value="{{s.enrollment_id}}"><button class="btn ghost sm">{{ ui.icon('x') }}Withdraw</button></form>{% endif %}</div></td>{% endif %}</tr>{% endfor %}
-    {% for s in former %}<tr data-row class="muted"><td><div class="row"><span class="avatar" style="background:var(--hover);color:var(--text-2)">{{ ui.initials(s.full_name) }}</span><span>{{s.full_name}}</span></div></td><td>{{s.email}}</td><td colspan="{{4 if can_enroll else 3}}">{{ ui.status('archived', left_label(s)) }} <span class="small">records kept</span></td></tr>{% endfor %}
-    <tr data-no-match hidden><td colspan="5" class="empty-cell">{{ ui.empty('No matching students', '', 'search') }}</td></tr></tbody></table></div>
-  {% else %}{{ ui.empty('No students in ' ~ o.group_code_snapshot, 'Students appear here when they are in group ' ~ o.group_code_snapshot ~ ' or an administrator enrolls them individually.', 'users') }}{% endif %}
+      <td>{% if s.enrollment_id %}{{ ui.status('current',_('individual')) }}{% else %}<span class="muted small">{{ _('group {group}', group=o.group_code_snapshot) }}</span>{% endif %}</td>
+      <td class="num">{{ pf.absence_cell(absent[s.id]) if absent[s.id] else '—' }}{% if absent[s.id] and absent[s.id].retake %}<span class="sub"><span class="badge bad">{{ _('Retake required') }}</span></span>{% endif %}</td>
+      {% if can_enroll %}<td><div class="actions">{% if s.enrollment_id %}<form method="post" action="/academic/enrollment/withdraw" data-confirm="{{ _('Withdraw {name} from {course}? Grades and attendance recorded here are kept.', name=s.full_name, course=o.subject_code ~ ' · ' ~ o.group_code_snapshot) }}" data-confirm-label="{{ _('Withdraw') }}">{{ ui.csrf_input() }}<input type="hidden" name="enrollment_id" value="{{s.enrollment_id}}"><button class="btn ghost sm">{{ ui.icon('x') }}{{ _('Withdraw') }}</button></form>{% endif %}</div></td>{% endif %}</tr>{% endfor %}
+    {% for s in former %}<tr data-row class="muted"><td><div class="row"><span class="avatar" style="background:var(--hover);color:var(--text-2)">{{ ui.initials(s.full_name) }}</span><span>{{s.full_name}}</span></div></td><td>{{s.email}}</td><td colspan="{{4 if can_enroll else 3}}">{{ ui.status('archived', left_label(s)) }} <span class="small">{{ _('records kept') }}</span></td></tr>{% endfor %}
+    <tr data-no-match hidden><td colspan="5" class="empty-cell">{{ ui.empty(_('No matching students'), '', 'search') }}</td></tr></tbody></table></div>
+  {% else %}{{ ui.empty(_('No students in {group}', group=o.group_code_snapshot), _('Students appear here when they are in group {group} or an administrator enrolls them individually.', group=o.group_code_snapshot), 'users') }}{% endif %}
 </section>
 {% if user.role=='admin' and enrollments|rejectattr('status','equalto','active')|list %}
-<section class="card mt-18"><div class="card-head"><h2 class="card-title">Enrollment history</h2></div>
-  <div class="table-wrap"><table class="table"><thead><tr><th>Student</th><th>Enrolled</th><th>Withdrawn</th></tr></thead><tbody>
+<section class="card mt-18"><div class="card-head"><h2 class="card-title">{{ _('Enrollment history') }}</h2></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Student') }}</th><th>{{ _('Enrolled') }}</th><th>{{ _('Withdrawn') }}</th></tr></thead><tbody>
   {% for e in enrollments if e.status!='active' %}<tr class="muted"><td>{{e.full_name}}</td><td class="small">{{e.created_at|dt}} · {{e.created_by_name or '—'}}</td><td class="small">{{e.ended_at|dt}} · {{e.ended_by_name or '—'}}</td></tr>{% endfor %}</tbody></table></div></section>
 {% endif %}
 
 {% elif tab=='prefinal' %}
 {% if legacy %}
 <section class="card mb-18" id="needs-setup">
-  <div class="card-head"><h2 class="card-title">Needs setup <span class="count">{{legacy|length}}</span></h2><span class="small muted">Created before weighted grading. They do not count until you choose Pre-Final (with a weight) or Final Exam.</span></div>
-  <div class="table-wrap"><table class="table"><thead><tr><th>Assessment</th><th>Previous type</th><th class="num">Max score</th><th class="num">Grades</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
-  {% for a in legacy %}<tr><td class="strong">{{a.title}}</td><td>{{a.kind|capitalize}}</td><td class="num">{{a.max_score|num}}</td><td class="num">{{a.grade_count}}</td><td>{{ row_actions(a) }}</td></tr>{% endfor %}</tbody></table></div>
+  <div class="card-head"><h2 class="card-title">{{ _('Needs setup') }} <span class="count">{{legacy|length}}</span></h2><span class="small muted">{{ _('Created before weighted grading. They do not count until you choose Pre-Final (with a weight) or Final Exam.') }}</span></div>
+  <div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Assessment') }}</th><th>{{ _('Previous type') }}</th><th class="num">{{ _('Max score') }}</th><th class="num">{{ _('Grades') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead><tbody>
+  {% for a in legacy %}<tr><td class="strong">{{a.title}}</td><td>{{ _c('assessment kind', a.kind|capitalize) }}</td><td class="num">{{a.max_score|num}}</td><td class="num">{{a.grade_count}}</td><td>{{ row_actions(a) }}</td></tr>{% endfor %}</tbody></table></div>
 </section>
 {% endif %}
 <section class="card" id="prefinal">
-  <div class="card-head"><h2 class="card-title">Pre-Final assessments <span class="count">60% of the course grade</span></h2>
-    {% if can_define %}<button class="btn primary sm" type="button" data-open="dlg-prefinal" {{'disabled' if st.prefinal_remaining <= 0}}>{{ ui.icon('plus') }}Create assessment</button>{% endif %}</div>
-  {% if prefinal %}<div class="table-wrap"><table class="table"><thead><tr><th>Assessment</th><th class="num">Max score</th><th class="num">Weight</th><th class="num">Grades</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
-  {% for a in prefinal %}<tr><td><span class="strong">{{a.title}}</span>{% if a.description %}<span class="sub pre-line">{{a.description}}</span>{% endif %}{% if a.edits %}<span class="sub">edited {{a.edits}}×</span>{% endif %}</td>
+  <div class="card-head"><h2 class="card-title">{{ _('Pre-Final assessments') }} <span class="count">{{ _('60% of the course grade') }}</span></h2>
+    {% if can_define %}<button class="btn primary sm" type="button" data-open="dlg-prefinal" {{'disabled' if st.prefinal_remaining <= 0}}>{{ ui.icon('plus') }}{{ _('Create assessment') }}</button>{% endif %}</div>
+  {% if prefinal %}<div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Assessment') }}</th><th class="num">{{ _('Max score') }}</th><th class="num">{{ _('Weight') }}</th><th class="num">{{ _('Grades') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead><tbody>
+  {% for a in prefinal %}<tr><td><span class="strong">{{a.title}}</span>{% if a.description %}<span class="sub pre-line">{{a.description}}</span>{% endif %}{% if a.edits %}<span class="sub">{{ _('edited {n}×', n=a.edits) }}</span>{% endif %}</td>
     <td class="num">{{a.max_score|num}}</td><td class="num strong">{{a.weight|num}}%</td><td class="num">{{a.roster_grade_count}} / {{students|length}}</td><td>{{ row_actions(a) }}</td></tr>{% endfor %}</tbody>
-  <tfoot><tr><td class="strong" style="padding-left:18px">Total Pre-Final</td><td></td><td class="num strong">{{st.prefinal_allocated|num}}%</td><td colspan="2" class="small muted">{{ 'Complete' if st.prefinal_complete else (st.prefinal_remaining|num ~ '% remaining') }}</td></tr></tfoot></table></div>
-  {% else %}{{ ui.empty('No Pre-Final assessments yet', 'Distribute 60% of the course grade over one or more assessments, e.g. Midterm 1 (20%), Midterm 2 (20%), Class activities (20%).' if can_define else '', 'clipboard', 'Create assessment' if can_define else None, 'dlg-prefinal' if can_define else None) }}{% endif %}
-  <div class="card-foot"><span>Contribution = score ÷ max score × weight. Assessments are usable for grading as soon as they are saved.</span></div>
+  <tfoot><tr><td class="strong" style="padding-left:18px">{{ _('Total Pre-Final') }}</td><td></td><td class="num strong">{{st.prefinal_allocated|num}}%</td><td colspan="2" class="small muted">{{ _('Complete') if st.prefinal_complete else (st.prefinal_remaining|num ~ '% remaining') }}</td></tr></tfoot></table></div>
+  {% else %}{{ ui.empty(_('No Pre-Final assessments yet'), _('Distribute 60% of the course grade over one or more assessments, e.g. Midterm 1 (20%), Midterm 2 (20%), Class activities (20%).') if can_define else '', 'clipboard', _('Create assessment') if can_define else None, 'dlg-prefinal' if can_define else None) }}{% endif %}
+  <div class="card-foot"><span>{{ _('Contribution = score ÷ max score × weight. Assessments are usable for grading as soon as they are saved.') }}</span></div>
 </section>
 
 {% elif tab=='final' %}
 <section class="card" id="final-exam">
-  <div class="card-head"><h2 class="card-title">Final Exam <span class="count">fixed 40% of the course grade</span></h2></div>
+  <div class="card-head"><h2 class="card-title">{{ _('Final Exam') }} <span class="count">{{ _('fixed 40% of the course grade') }}</span></h2></div>
   {% if final %}<div class="card-body"><dl class="kv">
-      <dt>Name</dt><dd>{{final.title}}</dd><dt>Weight</dt><dd>40% (fixed)</dd><dt>Maximum score</dt><dd>{{final.max_score|num}}</dd>
-      <dt>Grades entered</dt><dd>{{final.roster_grade_count}} / {{students|length}}</dd>
-      {% if final.description %}<dt>Description</dt><dd class="pre-line" style="font-weight:400">{{final.description}}</dd>{% endif %}</dl></div>
-    <div class="card-foot"><span>Every course has exactly one Final Exam.</span>{{ row_actions(final) }}</div>
-  {% else %}{{ ui.empty('No Final Exam yet', 'The Final Exam is one assessment worth 40% of the course grade. Until it exists, results stay provisional.', 'graduation', 'Create Final Exam' if can_define else None, 'dlg-final' if can_define else None) }}{% endif %}
+      <dt>{{ _('Name') }}</dt><dd>{{final.title}}</dd><dt>{{ _('Weight') }}</dt><dd>{{ _('40% (fixed)') }}</dd><dt>{{ _('Maximum score') }}</dt><dd>{{final.max_score|num}}</dd>
+      <dt>{{ _('Grades entered') }}</dt><dd>{{final.roster_grade_count}} / {{students|length}}</dd>
+      {% if final.description %}<dt>{{ _('Description') }}</dt><dd class="pre-line" style="font-weight:400">{{final.description}}</dd>{% endif %}</dl></div>
+    <div class="card-foot"><span>{{ _('Every course has exactly one Final Exam.') }}</span>{{ row_actions(final) }}</div>
+  {% else %}{{ ui.empty(_('No Final Exam yet'), _('The Final Exam is one assessment worth 40% of the course grade. Until it exists, results stay provisional.'), 'graduation', _('Create Final Exam') if can_define else None, 'dlg-final' if can_define else None) }}{% endif %}
 </section>
 
 {% elif tab=='attendance' %}
 {% set can_mark = user.role=='teacher' and readonly_reason is none and not att.has_timetable %}
-{% if att.has_timetable %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">Scheduled classes <span class="count">{{att.classes|length}}</span></h2>
-  <span class="small muted">{{ 'Open a class to record attendance.' if user.role=='teacher' else 'Attendance is recorded by the assigned teacher.' }}</span></div>
-  {% if att.classes %}<div class="table-wrap"><table class="table fit"><thead><tr><th>Date</th><th>Time</th><th>Room</th><th>Status</th><th class="num">Marked</th><th class="num"><span class="sr-only">Open</span></th></tr></thead><tbody>
-  {% for x in att.classes|reverse %}<tr class="{{'muted' if x.status=='cancelled'}}"><td class="nowrap">{{x.session_date.strftime('%a %d %b %Y')}}</td><td>{{x.start_time.strftime('%H:%M')}}–{{x.end_time.strftime('%H:%M')}}</td><td>{{x.room}}</td>
-    <td>{% if x.status=='cancelled' %}{{ ui.status('rejected','Cancelled') }}{% elif x.session_date > att.today %}{{ ui.status('draft','Upcoming') }}{% else %}{{ ui.status('approved','Held') }}{% endif %}</td>
-    <td class="num">{{x.marked}} / {{students|length}}</td><td class="num"><a class="btn ghost sm" href="/academic/session/{{x.id}}">{{ 'Attendance' if user.role=='teacher' else 'View' }}</a></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty('No dated classes yet', '', 'calendar') }}{% endif %}</section>
-{% if att.sessions %}<div class="banner info">{{ ui.icon('info') }}<span>Lessons below were recorded before the timetable was set; they stay as recorded.</span></div>{% endif %}{% endif %}
+{% if att.has_timetable %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">{{ _('Scheduled classes') }} <span class="count">{{att.classes|length}}</span></h2>
+  <span class="small muted">{{ _('Open a class to record attendance.') if user.role=='teacher' else _('Attendance is recorded by the assigned teacher.') }}</span></div>
+  {% if att.classes %}<div class="table-wrap"><table class="table fit"><thead><tr><th>{{ _('Date') }}</th><th>{{ _('Time') }}</th><th>{{ _('Room') }}</th><th>{{ _('Status') }}</th><th class="num">{{ _('Marked') }}</th><th class="num"><span class="sr-only">{{ _('Open') }}</span></th></tr></thead><tbody>
+  {% for x in att.classes|reverse %}<tr class="{{'muted' if x.status=='cancelled'}}"><td class="nowrap">{{x.session_date|ldate('%a %d %b %Y')}}</td><td>{{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}</td><td>{{x.room}}</td>
+    <td>{% if x.status=='cancelled' %}{{ ui.status('rejected',_('Cancelled')) }}{% elif x.session_date > att.today %}{{ ui.status('draft',_('Upcoming')) }}{% else %}{{ ui.status('approved',_('Held')) }}{% endif %}</td>
+    <td class="num">{{x.marked}} / {{students|length}}</td><td class="num"><a class="btn ghost sm" href="/academic/session/{{x.id}}">{{ _('Attendance') if user.role=='teacher' else _('View') }}</a></td></tr>{% endfor %}</tbody></table></div>
+  {% else %}{{ ui.empty(_('No dated classes yet'), '', 'calendar') }}{% endif %}</section>
+{% if att.sessions %}<div class="banner info">{{ ui.icon('info') }}<span>{{ _('Lessons below were recorded before the timetable was set; they stay as recorded.') }}</span></div>{% endif %}{% endif %}
 <div class="grid main-side">
 <section class="card" id="attendance-sheet">
   <form class="toolbar" method="get" action="{{base}}"><input type="hidden" name="tab" value="attendance">
-    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">Lesson date</span><input type="date" name="date" value="{{att.date.isoformat()}}" min="{{att.min_date.isoformat()}}" max="{{att.max_date.isoformat() if att.max_date >= att.min_date else att.min_date.isoformat()}}" required></label>
-    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">Lesson</span><select name="lesson" class="input" style="width:auto">{% for n in range(1,9) %}<option value="{{n}}" {{'selected' if att.lesson==n}}>{{n}}</option>{% endfor %}</select></label>
-    <button class="btn sm">Open</button><span class="grow"></span>
-    {% if att.session %}<span class="badge ok">Saved {{att.session.updated_at|dt}}</span>{% else %}<span class="badge plain muted">Not recorded yet</span>{% endif %}
+    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">{{ _('Lesson date') }}</span><input type="date" name="date" value="{{att.date.isoformat()}}" min="{{att.min_date.isoformat()}}" max="{{att.max_date.isoformat() if att.max_date >= att.min_date else att.min_date.isoformat()}}" required></label>
+    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">{{ _('Lesson') }}</span><select name="lesson" class="input" style="width:auto">{% for n in range(1,9) %}<option value="{{n}}" {{'selected' if att.lesson==n}}>{{n}}</option>{% endfor %}</select></label>
+    <button class="btn sm">{{ _('Open') }}</button><span class="grow"></span>
+    {% if att.session %}<span class="badge ok">{{ _('Saved') }} {{att.session.updated_at|dt}}</span>{% else %}<span class="badge plain muted">{{ _('Not recorded yet') }}</span>{% endif %}
   </form>
   {% if students or att.former %}
   <form method="post" action="/academic/attendance" id="attendance-form">{{ ui.csrf_input() }}
     <input type="hidden" name="offering_id" value="{{o.id}}"><input type="hidden" name="lesson_date" value="{{att.date.isoformat()}}"><input type="hidden" name="lesson_no" value="{{att.lesson}}">
-    <div class="table-wrap"><table class="table fit"><thead><tr><th>Student</th><th>Status</th><th class="hide-sm">Last change</th></tr></thead><tbody>
+    <div class="table-wrap"><table class="table fit"><thead><tr><th>{{ _('Student') }}</th><th>{{ _('Status') }}</th><th class="hide-sm">{{ _('Last change') }}</th></tr></thead><tbody>
     {% for s in students %}{% set r = att.records.get(s.id) %}{% set cur = r.status if r else 'present' %}
-      <tr><td class="strong">{{s.full_name}}{% if not r and att.session %}<span class="sub">not marked in this lesson</span>{% endif %}</td>
-      <td>{% if can_mark %}<input type="hidden" name="student_id" value="{{s.id}}"><div class="att-choice" role="radiogroup" aria-label="Attendance for {{s.full_name}}">
-        {% for v,l,c in [('present','Present','p'),('absent','Absent','a'),('excused','Excused','e')] %}<label><input type="radio" name="status-{{s.id}}" value="{{v}}" data-status-for="{{s.id}}" {{'checked' if cur==v}}><span class="{{c}}">{{l}}</span></label>{% endfor %}
+      <tr><td class="strong">{{s.full_name}}{% if not r and att.session %}<span class="sub">{{ _('not marked in this lesson') }}</span>{% endif %}</td>
+      <td>{% if can_mark %}<input type="hidden" name="student_id" value="{{s.id}}"><div class="att-choice" role="radiogroup" aria-label="{{ _('Attendance for {name}', name=s.full_name) }}">
+        {% for v,l,c in [('present',_('Present'),'p'),('absent',_('Absent'),'a'),('excused',_('Excused'),'e')] %}<label><input type="radio" name="status-{{s.id}}" value="{{v}}" data-status-for="{{s.id}}" {{'checked' if cur==v}}><span class="{{c}}">{{l}}</span></label>{% endfor %}
         </div>{% elif r %}{{ pf.att_badge(r.status) }}{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td class="small muted hide-sm">{% if r %}{{r.updated_at|dt}}{% if r.changes %} · edited {{r.changes}}×{% endif %}{% endif %}</td></tr>
+      <td class="small muted hide-sm">{% if r %}{{r.updated_at|dt}}{% if r.changes %} {{ _('· edited') }} {{r.changes}}×{% endif %}{% endif %}</td></tr>
     {% endfor %}
-    {% for f in att.former %}<tr class="muted"><td>{{f.full_name}}<span class="sub">left the group · kept as recorded</span></td><td>{{ pf.att_badge(f.status) }}</td><td class="hide-sm"></td></tr>{% endfor %}
+    {% for f in att.former %}<tr class="muted"><td>{{f.full_name}}<span class="sub">{{ _('left the group · kept as recorded') }}</span></td><td>{{ pf.att_badge(f.status) }}</td><td class="hide-sm"></td></tr>{% endfor %}
     </tbody></table></div>
-    {% if can_mark and students %}<div class="card-foot"><span>{{'Saving again updates this lesson; it is never duplicated.' if att.session else 'New lessons start with everyone marked Present.'}}</span>
-      <div class="row"><input class="input sm" name="topic" maxlength="200" placeholder="Topic (optional)" value="{{att.session.topic if att.session else ''}}" style="width:200px">
-      <button class="btn primary">{{ ui.icon('check') }}{{'Save changes' if att.session else 'Save Attendance'}}</button></div></div>{% endif %}
+    {% if can_mark and students %}<div class="card-foot"><span>{{_('Saving again updates this lesson; it is never duplicated.') if att.session else _('New lessons start with everyone marked Present.')}}</span>
+      <div class="row"><input class="input sm" name="topic" maxlength="200" placeholder="{{ _('Topic (optional)') }}" value="{{att.session.topic if att.session else ''}}" style="width:200px">
+      <button class="btn primary">{{ ui.icon('check') }}{{_('Save changes') if att.session else _('Save Attendance')}}</button></div></div>{% endif %}
   </form>
-  {% else %}{{ ui.empty('No students in ' ~ o.group_code_snapshot, '', 'users') }}{% endif %}
+  {% else %}{{ ui.empty(_('No students in {group}', group=o.group_code_snapshot), '', 'users') }}{% endif %}
 </section>
-<section class="card"><div class="card-head"><h2 class="card-title">Recorded lessons <span class="count">{{att.sessions|length}}</span></h2></div>
+<section class="card"><div class="card-head"><h2 class="card-title">{{ _('Recorded lessons') }} <span class="count">{{att.sessions|length}}</span></h2></div>
   {% if att.sessions %}<ul class="list">{% for ss in att.sessions %}<li class="{{'sel' if att.session and att.session.id==ss.id}}"><a class="item" href="{{base}}?tab=attendance&date={{ss.lesson_date.isoformat()}}&lesson={{ss.lesson_no}}">
-    <div class="grow"><div class="title">{{ss.lesson_date.strftime('%a %d %b %Y')}} · lesson {{ss.lesson_no}}</div><div class="desc">{{ss.present}} present · {{ss.absent}} absent · {{ss.excused}} excused{% if ss.topic %} · {{ss.topic}}{% endif %}</div></div>
-    <span class="meta">{{'Edit' if can_mark else 'View'}} {{ ui.icon('chevron') }}</span></a></li>{% endfor %}</ul>
-  {% else %}{{ ui.empty('No lessons recorded', 'Choose a date and save attendance to create the first lesson.', 'calendar') }}{% endif %}
+    <div class="grow"><div class="title">{{ss.lesson_date|ldate('%a %d %b %Y')}} · {{ _('lesson {n}', n=ss.lesson_no) }}</div><div class="desc">{{ _('{present} present · {absent} absent · {excused} excused', present=ss.present, absent=ss.absent, excused=ss.excused) }}{% if ss.topic %} · {{ss.topic}}{% endif %}</div></div>
+    <span class="meta">{{_('Edit') if can_mark else _('View')}} {{ ui.icon('chevron') }}</span></a></li>{% endfor %}</ul>
+  {% else %}{{ ui.empty(_('No lessons recorded'), _('Choose a date and save attendance to create the first lesson.'), 'calendar') }}{% endif %}
 </section>
 </div>
 {% else %}
 {% if assessments %}
-<div class="between mb-18"><div class="segmented" role="tablist" aria-label="Assessment">
-  <a href="{{base}}?tab=grades" class="{{'active' if not selected}}">Overview</a>
+<div class="between mb-18"><div class="segmented" role="tablist" aria-label="{{ _('Assessment') }}">
+  <a href="{{base}}?tab=grades" class="{{'active' if not selected}}">{{ _('Overview') }}</a>
   {% for a in assessments %}<a href="{{base}}?tab=grades&assessment={{a.id}}#grading" class="{{'active' if selected and selected.id==a.id}}">{{a.title}}</a>{% endfor %}</div></div>
 {% endif %}
 {% if selected %}
 {% set ns = namespace(open=0) %}{% for s in students %}{% if not gmap.get(selected.id ~ ':' ~ s.id) %}{% set ns.open = ns.open + 1 %}{% endif %}{% endfor %}
 <section class="card" id="grading">
-  <div class="card-head"><h2 class="card-title">{{selected.title}} <span class="count">{{selected.category|category}}{% if selected.weight is not none %} · weight {{selected.weight|num}}%{% endif %} · max score {{selected.max_score|num}}</span></h2>
-    {% if can_grade and ns.open %}<span class="small muted">{{ns.open}} without a grade</span>{% endif %}</div>
-  {% if not selected.category %}<div class="banner" style="margin:0 18px 12px">{{ ui.icon('info') }}<span>This assessment is not configured yet, so it does not count toward the course grade. Configure it in the Pre-Final tab.</span></div>{% endif %}
+  <div class="card-head"><h2 class="card-title">{{selected.title}} <span class="count">{{selected.category|category}}{% if selected.weight is not none %} {{ _('· weight') }} {{selected.weight|num}}%{% endif %} {{ _('· max score') }} {{selected.max_score|num}}</span></h2>
+    {% if can_grade and ns.open %}<span class="small muted">{{ _n('{n} without a grade', '{n} without a grade', ns.open) }}</span>{% endif %}</div>
+  {% if not selected.category %}<div class="banner" style="margin:0 18px 12px">{{ ui.icon('info') }}<span>{{ _('This assessment is not configured yet, so it does not count toward the course grade. Configure it in the Pre-Final tab.') }}</span></div>{% endif %}
   {% if can_grade %}<form id="grade-entry" method="post" action="/academic/grades">{{ ui.csrf_input() }}<input type="hidden" name="assessment_id" value="{{selected.id}}"></form>{% endif %}
-  <div class="table-wrap"><table class="table"><thead><tr><th>Student</th><th class="num">Score</th><th class="num">Max</th><th class="num">Percent</th><th>Last change</th><th class="num"><span class="sr-only">Actions</span></th></tr></thead><tbody>
+  <div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Student') }}</th><th class="num">{{ _('Score') }}</th><th class="num">{{ _('Max') }}</th><th class="num">{{ _('Percent') }}</th><th>{{ _('Last change') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead><tbody>
   {% for s in students + former %}{% set g = gmap.get(selected.id ~ ':' ~ s.id) %}{% set is_former = s in former %}
     <tr class="{{'muted' if is_former}}"><td><span class="strong">{{s.full_name}}</span>{% if is_former %}<span class="sub">{{ left_label(s) }}</span>{% endif %}</td>
-    <td class="num">{% if g %}<span class="score-val">{{g.score|num}}</span>{% elif can_grade and not is_former %}<input type="hidden" name="student_id" value="{{s.id}}" form="grade-entry"><input class="input sm score" name="score" inputmode="decimal" placeholder="0–{{selected.max_score|num}}" aria-label="Score for {{s.full_name}}" form="grade-entry">{% else %}<span class="muted">Not graded</span>{% endif %}</td>
+    <td class="num">{% if g %}<span class="score-val">{{g.score|num}}</span>{% elif can_grade and not is_former %}<input type="hidden" name="student_id" value="{{s.id}}" form="grade-entry"><input class="input sm score" name="score" inputmode="decimal" placeholder="0–{{selected.max_score|num}}" aria-label="{{ _('Score for {name}', name=s.full_name) }}" form="grade-entry">{% else %}<span class="muted">{{ _('Not graded') }}</span>{% endif %}</td>
     <td class="num score-max">{{selected.max_score|num}}</td>
     <td class="num">{% if g %}{{g.pct|pct}}{% else %}—{% endif %}</td>
-    <td class="small muted">{% if g %}{{g.updated_at|dt}}{% if g.revisions %} · edited {{g.revisions}}×{% endif %}{% endif %}</td>
+    <td class="small muted">{% if g %}{{g.updated_at|dt}}{% if g.revisions %} {{ _('· edited') }} {{g.revisions}}×{% endif %}{% endif %}</td>
     <td><div class="actions">{% if g %}
-      {% if can_grade %}<button class="btn sm" type="button" data-open="dlg-grade" data-set-grade_id="{{g.id}}" data-set-version="{{g.version}}" data-set-score="{{g.score|num}}" data-set-student="{{s.full_name}}" data-set-current="{{g.score|num}} / {{selected.max_score|num}}">{{ ui.icon('edit') }}Edit grade</button>{% endif %}
-      <a class="btn ghost sm icon-only" href="/academic/grade/{{g.id}}/history" title="Grade history" aria-label="Grade history for {{s.full_name}}">{{ ui.icon('history') }}</a>{% endif %}</div></td></tr>
-  {% else %}<tr><td colspan="6" class="empty-cell">{{ ui.empty('No students on the roster', '', 'users') }}</td></tr>{% endfor %}
+      {% if can_grade %}<button class="btn sm" type="button" data-open="dlg-grade" data-set-grade_id="{{g.id}}" data-set-version="{{g.version}}" data-set-score="{{g.score|num}}" data-set-student="{{s.full_name}}" data-set-current="{{g.score|num}} / {{selected.max_score|num}}">{{ ui.icon('edit') }}{{ _('Edit grade') }}</button>{% endif %}
+      <a class="btn ghost sm icon-only" href="/academic/grade/{{g.id}}/history" title="{{ _('Grade history') }}" aria-label="{{ _('Grade history for {name}', name=s.full_name) }}">{{ ui.icon('history') }}</a>{% endif %}</div></td></tr>
+  {% else %}<tr><td colspan="6" class="empty-cell">{{ ui.empty(_('No students on the roster'), '', 'users') }}</td></tr>{% endfor %}
   </tbody></table></div>
-  {% if can_grade and ns.open %}<div class="card-foot"><span>Empty fields are skipped (not graded yet — never counted as zero). Enter 0 for an explicit zero. Saved grades are changed with Edit grade.</span><button class="btn primary" form="grade-entry">{{ ui.icon('check') }}Save grades</button></div>{% endif %}
+  {% if can_grade and ns.open %}<div class="card-foot"><span>{{ _('Empty fields are skipped (not graded yet — never counted as zero). Enter 0 for an explicit zero. Saved grades are changed with Edit grade.') }}</span><button class="btn primary" form="grade-entry">{{ ui.icon('check') }}{{ _('Save grades') }}</button></div>{% endif %}
 </section>
 {% else %}
 <section class="card">
-  <div class="card-head"><h2 class="card-title">Gradebook</h2>{% if assessments %}<span class="small muted">{{'Choose an assessment above to enter or edit grades.' if can_grade else 'Choose an assessment above to see its grades.'}}</span>{% endif %}</div>
-  {% if assessments and (students or former) %}<div class="table-wrap"><table class="table" id="gradebook"><thead><tr><th>Student</th>{% for a in assessments %}<th class="num"><a href="{{base}}?tab=grades&assessment={{a.id}}#grading">{{a.title}}</a><span class="sub">{{ (a.weight|num ~ '% · ') if a.weight is not none else 'not counted · ' }}/ {{a.max_score|num}}</span></th>{% endfor %}<th class="num">Course grade</th><th>Result</th></tr></thead><tbody>
-    {% for s in students + former %}{% set r = results[s.id] %}<tr class="{{'muted' if s in former}}"><td class="strong">{{s.full_name}}{% if s in former %}<span class="sub">{{ left_label(s) }}</span>{% endif %}</td>{% for a in assessments %}{% set g = gmap.get(a.id ~ ':' ~ s.id) %}<td class="num">{% if g %}<a class="score-val" href="/academic/grade/{{g.id}}/history" title="History">{{g.score|num}}</a>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
+  <div class="card-head"><h2 class="card-title">{{ _('Gradebook') }}</h2>{% if assessments %}<span class="small muted">{{_('Choose an assessment above to enter or edit grades.') if can_grade else _('Choose an assessment above to see its grades.')}}</span>{% endif %}</div>
+  {% if assessments and (students or former) %}<div class="table-wrap"><table class="table" id="gradebook"><thead><tr><th>{{ _('Student') }}</th>{% for a in assessments %}<th class="num"><a href="{{base}}?tab=grades&assessment={{a.id}}#grading">{{a.title}}</a><span class="sub">{{ (a.weight|num ~ '% · ') if a.weight is not none else _('not counted') ~ ' · ' }}/ {{a.max_score|num}}</span></th>{% endfor %}<th class="num">{{ _('Course grade') }}</th><th>{{ _('Result') }}</th></tr></thead><tbody>
+    {% for s in students + former %}{% set r = results[s.id] %}<tr class="{{'muted' if s in former}}"><td class="strong">{{s.full_name}}{% if s in former %}<span class="sub">{{ left_label(s) }}</span>{% endif %}</td>{% for a in assessments %}{% set g = gmap.get(a.id ~ ':' ~ s.id) %}<td class="num">{% if g %}<a class="score-val" href="/academic/grade/{{g.id}}/history" title="{{ _('History') }}">{{g.score|num}}</a>{% else %}<span class="muted">—</span>{% endif %}</td>{% endfor %}
       <td class="num">{{ pf.course_grade(r) }}</td><td>{{ pf.result_badge(r) }}</td></tr>{% endfor %}</tbody></table></div>
-    <div class="card-foot"><span>Final grade = sum of score ÷ max × weight (Pre-Final 60% + Final Exam 40%). Until every assessment is graded and the structure is complete, the percentage of graded work is shown as provisional. Pass ≥ 50%.</span></div>
-  {% elif not assessments %}{{ ui.empty('No assessments yet', 'Create Pre-Final assessments and the Final Exam; grades can be entered right away.', 'clipboard', ('Go to Pre-Final', base ~ '?tab=prefinal')) }}
-  {% else %}{{ ui.empty('No students', '', 'users') }}{% endif %}
+    <div class="card-foot"><span>{{ _('Final grade = sum of score ÷ max × weight (Pre-Final 60% + Final Exam 40%). Until every assessment is graded and the structure is complete, the percentage of graded work is shown as provisional. Pass ≥ 50%.') }}</span></div>
+  {% elif not assessments %}{{ ui.empty(_('No assessments yet'), _('Create Pre-Final assessments and the Final Exam; grades can be entered right away.'), 'clipboard', (_('Go to Pre-Final'), base ~ '?tab=prefinal')) }}
+  {% else %}{{ ui.empty(_('No students'), '', 'users') }}{% endif %}
 </section>
 {% endif %}
 {% endif %}
 
-{% if user.role=='admin' and teacher_history %}<section class="card mt-18"><div class="card-head"><h2 class="card-title">Teacher history</h2></div>
-  <ul class="list">{% for h in teacher_history %}<li><span class="dot-icon">{{ ui.icon('swap') }}</span><div class="grow"><div class="title">{{h.old_name or '—'}} → {{h.new_name or '—'}}</div>{% if h.reason %}<div class="desc">{{h.reason}}</div>{% endif %}</div><span class="meta">{{h.changed_at|dt}}</span></li>{% endfor %}</ul></section>{% endif %}
+{% if user.role=='admin' and teacher_history %}<section class="card mt-18"><div class="card-head"><h2 class="card-title">{{ _('Teacher history') }}</h2></div>
+  <ul class="list">{% for h in teacher_history %}<li><span class="dot-icon">{{ ui.icon('swap') }}</span><div class="grow"><div class="title">{{h.old_name or '—'}} → {{h.new_name or '—'}}</div>{% if h.reason %}<div class="desc">{{ stored_text(h.reason) }}</div>{% endif %}</div><span class="meta">{{h.changed_at|dt}}</span></li>{% endfor %}</ul></section>{% endif %}
 {% endif %}
 {% endblock %}
 
@@ -237,15 +237,15 @@
 {% if can_enroll %}
 <dialog class="modal" id="dlg-enroll" aria-labelledby="dlg-enroll-title">
   <form method="post" action="/academic/enrollment" id="form-enroll">{{ ui.csrf_input() }}<input type="hidden" name="offering_id" value="{{o.id}}">
-    <div class="modal-head"><h2 class="modal-title" id="dlg-enroll-title">Enroll student</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
-    <p class="modal-sub">{{o.subject_code}} · section {{o.group_code_snapshot}} · {{o.label}}. The student keeps their academic group and other courses; their own group's section of this subject no longer lists them.</p>
+    <div class="modal-head"><h2 class="modal-title" id="dlg-enroll-title">{{ _('Enroll student') }}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="{{ _('Close') }}">{{ ui.icon('x') }}</button></div>
+    <p class="modal-sub">{{o.subject_code}} {{ _('· section') }} {{o.group_code_snapshot}} · {{o.label}}{{ _(". The student keeps their academic group and other courses; their own group's section of this subject no longer lists them.") }}</p>
     <div class="modal-body form">
-      {% if candidates %}<div class="field"><label for="en-student">Student<span class="req">*</span></label>
-        <select id="en-student" name="student_id" required><option value="">Select student</option>{% for s in candidates %}<option value="{{s.id}}">{{s.full_name}} · {{s.home_group or 'no group'}} · {{s.email}}</option>{% endfor %}</select></div>
-      <div class="field"><label for="en-note">Note <span class="opt">(optional)</span></label><input id="en-note" name="note" maxlength="300" placeholder="e.g. timetable clash in own group"></div>
-      {% else %}{{ ui.empty('Every active student is already on this roster', '', 'users') }}{% endif %}
+      {% if candidates %}<div class="field"><label for="en-student">{{ _('Student') }}<span class="req">*</span></label>
+        <select id="en-student" name="student_id" required><option value="">{{ _('Select student') }}</option>{% for s in candidates %}<option value="{{s.id}}">{{s.full_name}} · {{s.home_group or 'no group'}} · {{s.email}}</option>{% endfor %}</select></div>
+      <div class="field"><label for="en-note">{{ _('Note') }} <span class="opt">{{ _('(optional)') }}</span></label><input id="en-note" name="note" maxlength="300" placeholder="{{ _('e.g. timetable clash in own group') }}"></div>
+      {% else %}{{ ui.empty(_('Every active student is already on this roster'), '', 'users') }}{% endif %}
     </div>
-    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" {{'disabled' if not candidates}}>Enroll</button></div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>{{ _('Cancel') }}</button><button class="btn primary" {{'disabled' if not candidates}}>{{ _('Enroll') }}</button></div>
   </form>
 </dialog>
 {% endif %}
@@ -255,29 +255,29 @@
   <form method="post" action="{{action}}" id="form-{{id}}" data-persist{% if is_edit %} data-retry-fields="assessment_id"{% endif %}>{{ ui.csrf_input() }}
     {% if is_edit %}<input type="hidden" name="assessment_id" value="">{% else %}<input type="hidden" name="offering_id" value="{{o.id}}">{% endif %}
     {% if not with_category %}<input type="hidden" name="category" value="{{category}}">{% endif %}
-    <div class="modal-head"><h2 class="modal-title" id="{{id}}-title">{{title}}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
-    <p class="modal-sub">{{o.subject_code}} · {{o.group_code_snapshot}} · {{o.label}}{% if with_category %} · previous type: <span data-text="legacy"></span>{% endif %}</p>
+    <div class="modal-head"><h2 class="modal-title" id="{{id}}-title">{{title}}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="{{ _('Close') }}">{{ ui.icon('x') }}</button></div>
+    <p class="modal-sub">{{o.subject_code}} · {{o.group_code_snapshot}} · {{o.label}}{% if with_category %} {{ _('· previous type:') }} <span data-text="legacy"></span>{% endif %}</p>
     <div class="modal-body form">
-      {% if with_category %}<div class="field"><label for="{{id}}-cat">Category<span class="req">*</span></label><select id="{{id}}-cat" name="category" required><option value="prefinal">Pre-Final (weight below)</option>{% if not final %}<option value="final">Final Exam (fixed 40%)</option>{% endif %}</select></div>{% endif %}
-      <div class="field"><label for="{{id}}-title-in">Assessment name<span class="req">*</span></label><input id="{{id}}-title-in" name="title" maxlength="160" placeholder="{{'Final Exam' if category=='final' else 'Midterm 1'}}" required></div>
-      <div class="field"><label for="{{id}}-desc">Description <span class="opt">(optional)</span></label><textarea id="{{id}}-desc" name="description" maxlength="2000" rows="4" placeholder="Instructions, topics, format…"></textarea></div>
+      {% if with_category %}<div class="field"><label for="{{id}}-cat">{{ _('Category') }}<span class="req">*</span></label><select id="{{id}}-cat" name="category" required><option value="prefinal">{{ _('Pre-Final (weight below)') }}</option>{% if not final %}<option value="final">{{ _('Final Exam (fixed 40%)') }}</option>{% endif %}</select></div>{% endif %}
+      <div class="field"><label for="{{id}}-title-in">{{ _('Assessment name') }}<span class="req">*</span></label><input id="{{id}}-title-in" name="title" maxlength="160" placeholder="{{_('Final Exam') if category=='final' else 'Midterm 1'}}" required></div>
+      <div class="field"><label for="{{id}}-desc">{{ _('Description') }} <span class="opt">{{ _('(optional)') }}</span></label><textarea id="{{id}}-desc" name="description" maxlength="2000" rows="4" placeholder="{{ _('Instructions, topics, format…') }}"></textarea></div>
       <div class="form-row">
-        <div class="field"><label for="{{id}}-max">Maximum score<span class="req">*</span></label><input id="{{id}}-max" name="max_score" inputmode="decimal" placeholder="100" required></div>
-        {% if with_weight %}<div class="field"><label for="{{id}}-w">Weight (%){% if not with_category %}<span class="req">*</span>{% endif %}</label><input id="{{id}}-w" name="weight" inputmode="decimal" placeholder="20" {{'required' if not with_category}}><span class="hint">{{structure.prefinal_remaining|num}}% of 60% still available{{' (plus this assessment’s current weight)' if is_edit else ''}}.</span></div>
-        {% else %}<div class="field"><label>Weight</label><input value="40% (fixed)" disabled></div>{% endif %}
+        <div class="field"><label for="{{id}}-max">{{ _('Maximum score') }}<span class="req">*</span></label><input id="{{id}}-max" name="max_score" inputmode="decimal" placeholder="100" required></div>
+        {% if with_weight %}<div class="field"><label for="{{id}}-w">{{ _('Weight (%)') }}{% if not with_category %}<span class="req">*</span>{% endif %}</label><input id="{{id}}-w" name="weight" inputmode="decimal" placeholder="20" {{'required' if not with_category}}><span class="hint">{{ _('{n}% of 60% still available (plus this assessment’s current weight)', n=structure.prefinal_remaining|num) if is_edit else _('{n}% of 60% still available', n=structure.prefinal_remaining|num) }}.</span></div>
+        {% else %}<div class="field"><label>{{ _('Weight') }}</label><input value="40% (fixed)" disabled></div>{% endif %}
       </div>
-      {% if is_edit %}<p class="hint">Saved grades are kept. A lower maximum is refused if any saved score is above it. Changes are recorded in the assessment history.</p>
-      {% else %}<p class="hint">Scale: points from 0 to the maximum (decimals allowed). Grades can be entered as soon as it is saved.</p>{% endif %}
+      {% if is_edit %}<p class="hint">{{ _('Saved grades are kept. A lower maximum is refused if any saved score is above it. Changes are recorded in the assessment history.') }}</p>
+      {% else %}<p class="hint">{{ _('Scale: points from 0 to the maximum (decimals allowed). Grades can be entered as soon as it is saved.') }}</p>{% endif %}
     </div>
-    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Save</button></div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>{{ _('Cancel') }}</button><button class="btn primary">{{ _('Save') }}</button></div>
   </form>
 </dialog>
 {%- endmacro %}
-{{ assessment_form('dlg-prefinal', '/academic/assessment', 'New Pre-Final assessment', 'prefinal', True) }}
-{% if not final %}{{ assessment_form('dlg-final', '/academic/assessment', 'Create Final Exam', 'final', False) }}{% endif %}
-{{ assessment_form('dlg-edit-prefinal', '/academic/assessment/update', 'Edit Pre-Final assessment', 'prefinal', True, is_edit=True) }}
-{{ assessment_form('dlg-edit-final', '/academic/assessment/update', 'Edit Final Exam', 'final', False, is_edit=True) }}
-{% if legacy %}{{ assessment_form('dlg-configure', '/academic/assessment/update', 'Configure assessment', 'prefinal', True, with_category=True, is_edit=True) }}{% endif %}
+{{ assessment_form('dlg-prefinal', '/academic/assessment', _('New Pre-Final assessment'), 'prefinal', True) }}
+{% if not final %}{{ assessment_form('dlg-final', '/academic/assessment', _('Create Final Exam'), 'final', False) }}{% endif %}
+{{ assessment_form('dlg-edit-prefinal', '/academic/assessment/update', _('Edit Pre-Final assessment'), 'prefinal', True, is_edit=True) }}
+{{ assessment_form('dlg-edit-final', '/academic/assessment/update', _('Edit Final Exam'), 'final', False, is_edit=True) }}
+{% if legacy %}{{ assessment_form('dlg-configure', '/academic/assessment/update', _('Configure assessment'), 'prefinal', True, with_category=True, is_edit=True) }}{% endif %}
 {% endif %}
 {% if can_define or can_delete_admin %}
 {% set del_next = base ~ '?tab=' ~ tab %}{% include '_delete_assessment.html' %}
@@ -285,14 +285,14 @@
 {% if can_grade and selected %}
 <dialog class="modal" id="dlg-grade" aria-labelledby="dlg-gr-title">
   <form method="post" action="/academic/grade/edit" id="form-grade" data-persist data-retry-fields="grade_id version">{{ ui.csrf_input() }}<input type="hidden" name="grade_id" value=""><input type="hidden" name="version" value="">
-    <div class="modal-head"><h2 class="modal-title" id="dlg-gr-title">Edit grade</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="Close">{{ ui.icon('x') }}</button></div>
+    <div class="modal-head"><h2 class="modal-title" id="dlg-gr-title">{{ _('Edit grade') }}</h2><button class="btn ghost sm icon-only" type="button" data-close aria-label="{{ _('Close') }}">{{ ui.icon('x') }}</button></div>
     <div class="modal-body form">
-      <dl class="modal-summary"><dt>Student</dt><dd data-text="student">—</dd><dt>Assessment</dt><dd>{{selected.title}}</dd><dt>Current grade</dt><dd data-text="current">—</dd></dl>
-      <div class="field"><label for="gr-score">New grade (0–{{selected.max_score|num}})<span class="req">*</span></label><input id="gr-score" name="score" inputmode="decimal" required></div>
-      <div class="field"><label for="gr-reason">Reason <span class="opt">(optional)</span></label><input id="gr-reason" name="reason" maxlength="500" placeholder="e.g. Re-marked question 3"></div>
-      <p class="hint">The previous value is kept in the grade history.</p>
+      <dl class="modal-summary"><dt>{{ _('Student') }}</dt><dd data-text="student">—</dd><dt>{{ _('Assessment') }}</dt><dd>{{selected.title}}</dd><dt>{{ _('Current grade') }}</dt><dd data-text="current">—</dd></dl>
+      <div class="field"><label for="gr-score">{{ _('New grade (0–') }}{{selected.max_score|num}})<span class="req">*</span></label><input id="gr-score" name="score" inputmode="decimal" required></div>
+      <div class="field"><label for="gr-reason">{{ _('Reason') }} <span class="opt">{{ _('(optional)') }}</span></label><input id="gr-reason" name="reason" maxlength="500" placeholder="{{ _('e.g. Re-marked question 3') }}"></div>
+      <p class="hint">{{ _('The previous value is kept in the grade history.') }}</p>
     </div>
-    <div class="modal-foot"><button class="btn" type="button" data-close>Cancel</button><button class="btn primary">Save</button></div>
+    <div class="modal-foot"><button class="btn" type="button" data-close>{{ _('Cancel') }}</button><button class="btn primary">{{ _('Save') }}</button></div>
   </form>
 </dialog>
 {% endif %}

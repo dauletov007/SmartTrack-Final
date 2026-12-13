@@ -22,6 +22,8 @@ BIGSERIAL ids are never reused.
 import hashlib
 import json
 
+from i18n import N_, gettext
+
 # (table, column) → policy. 'owned' rows are deleted, 'detach' references are set to NULL.
 POLICY = {
     ('profiles', 'user_id'): 'owned',
@@ -68,28 +70,28 @@ POLICY = {
 
 # Human-readable labels for the confirmation summary.
 OWNED_LABELS = [
-    ('profile', 'Profile'),
-    ('codes', 'Verification / reset codes'),
-    ('invites', 'Parent invitations created'),
-    ('parent_links', 'Parent–child links'),
-    ('memberships', 'Group memberships (current and past)'),
-    ('join_requests', 'Group join requests'),
-    ('grades', 'Own grades'),
-    ('grade_revisions', 'Revision history of own grades'),
-    ('attendance', 'Own attendance records'),
-    ('attendance_revisions', 'Revision history of own attendance'),
-    ('coach_requests', 'AI study assistant requests'),
-    ('enrollments', 'Individual course enrollments'),
+    ('profile', N_('Profile')),
+    ('codes', N_('Verification / reset codes')),
+    ('invites', N_('Parent invitations created')),
+    ('parent_links', N_('Parent–child links')),
+    ('memberships', N_('Group memberships (current and past)')),
+    ('join_requests', N_('Group join requests')),
+    ('grades', N_('Own grades')),
+    ('grade_revisions', N_('Revision history of own grades')),
+    ('attendance', N_('Own attendance records')),
+    ('attendance_revisions', N_('Revision history of own attendance')),
+    ('coach_requests', N_('AI study assistant requests')),
+    ('enrollments', N_('Individual course enrollments')),
 ]
 DETACH_LABELS = [
-    ('past_courses', 'Past courses taught (kept; they will show "No teacher")'),
-    ('entered_grades', 'Grades entered or edited for other students (kept)'),
-    ('grade_edits', 'Grade corrections made (kept)'),
-    ('assessments', 'Assessments created or edited (kept)'),
-    ('lessons', 'Attendance lessons / records taken (kept)'),
-    ('teacher_history', 'Teacher-assignment history entries (kept)'),
-    ('audit', 'Activity-log entries by this user (kept without the name)'),
-    ('other', 'Other references (kept)'),
+    ('past_courses', N_('Past courses taught (kept; they will show "No teacher")')),
+    ('entered_grades', N_('Grades entered or edited for other students (kept)')),
+    ('grade_edits', N_('Grade corrections made (kept)')),
+    ('assessments', N_('Assessments created or edited (kept)')),
+    ('lessons', N_('Attendance lessons / records taken (kept)')),
+    ('teacher_history', N_('Teacher-assignment history entries (kept)')),
+    ('audit', N_('Activity-log entries by this user (kept without the name)')),
+    ('other', N_('Other references (kept)')),
 ]
 
 
@@ -114,19 +116,19 @@ def deletion_plan(c, target, actor_id):
     p = {'uid': uid}
     blockers = []
     if uid == actor_id:
-        blockers.append('You cannot delete your own account while you are signed in with it.')
+        blockers.append(N_('You cannot delete your own account while you are signed in with it.'))
     if target['role'] == 'admin':
         others = _n(c, "SELECT COUNT(*) n FROM users WHERE role='admin' AND id<>%(uid)s AND verified AND NOT blocked", p)
         if others == 0:
-            blockers.append('This is the last active administrator. Create or activate another administrator first.')
+            blockers.append(N_('This is the last active administrator. Create or activate another administrator first.'))
     active = c.execute("""SELECT sub.code, o.group_code_snapshot, s.label FROM course_offerings o
         JOIN subjects sub ON sub.id=o.subject_id JOIN semesters s ON s.id=o.semester_id
         WHERE o.teacher_id=%(uid)s AND o.status='active' AND s.status<>'closed' ORDER BY sub.code""", p).fetchall()
     if active:
-        blockers.append('%s is still assigned to %d active course(s): %s. Reassign them first (Teachers → Replace teacher), '
-                        'so no running course is left without a teacher.' % (
-                            target['full_name'], len(active),
-                            ', '.join('%s %s (%s)' % (r['code'], r['group_code_snapshot'], r['label']) for r in active[:6])))
+        blockers.append((N_('{name} is still assigned to {n} active course(s): {courses}. Reassign them first '
+                            '(Teachers → Replace teacher), so no running course is left without a teacher.'),
+                         {'name': target['full_name'], 'n': len(active),
+                          'courses': ', '.join('%s %s (%s)' % (r['code'], r['group_code_snapshot'], r['label']) for r in active[:6])}))
     unknown = []
     for tbl, col, nullable in user_foreign_keys(c):
         policy = POLICY.get((tbl, col))
@@ -135,8 +137,8 @@ def deletion_plan(c, target, actor_id):
             if rows:
                 unknown.append('%s.%s (%d row%s)' % (tbl, col, rows, '' if rows == 1 else 's'))
     if unknown:
-        blockers.append('Records in %s reference this user and have no safe deletion rule. Nothing can be deleted.'
-                        % ', '.join(unknown))
+        blockers.append((N_('Records in {tables} reference this user and have no safe deletion rule. Nothing can be deleted.'),
+                         {'tables': ', '.join(unknown)}))
     owned = {
         'profile': _n(c, 'SELECT COUNT(*) n FROM profiles WHERE user_id=%(uid)s', p),
         'codes': _n(c, 'SELECT COUNT(*) n FROM codes WHERE user_id=%(uid)s', p),
@@ -172,11 +174,14 @@ def deletion_plan(c, target, actor_id):
                          + (SELECT COUNT(*) FROM assessment_revisions WHERE editor_id=%(uid)s)
                          + (SELECT COUNT(*) FROM attendance_revisions WHERE editor_id=%(uid)s) n''', p),
     }
+    # Blockers are kept as (message, values): the fingerprint uses the English text, the page shows the translation.
+    blocker_text = [gettext(b[0], **b[1]) if isinstance(b, tuple) else gettext(b) for b in blockers]
+    blockers = [b[0].format(**b[1]) if isinstance(b, tuple) else b for b in blockers]
     state = {'user': [target['id'], target['email'], target['role']], 'owned': owned, 'detach': detach, 'blockers': blockers}
     fingerprint = hashlib.sha256(json.dumps(state, sort_keys=True).encode()).hexdigest()[:24]
-    return {'owned': owned, 'detach': detach, 'blockers': blockers, 'fingerprint': fingerprint,
-            'owned_rows': [(label, owned[k]) for k, label in OWNED_LABELS if owned[k]],
-            'detach_rows': [(label, detach[k]) for k, label in DETACH_LABELS if detach[k]]}
+    return {'owned': owned, 'detach': detach, 'blockers': blockers, 'blocker_text': blocker_text, 'fingerprint': fingerprint,
+            'owned_rows': [(gettext(label), owned[k]) for k, label in OWNED_LABELS if owned[k]],
+            'detach_rows': [(gettext(label), detach[k]) for k, label in DETACH_LABELS if detach[k]]}
 
 
 def delete_user(c, uid):
