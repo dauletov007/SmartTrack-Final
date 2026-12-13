@@ -1,4 +1,5 @@
-"""Demo mode: password-only sign-in for an explicit allowlist of three accounts (student, teacher, parent).
+"""Demo mode: password-only sign-in for an explicit allowlist of up to four accounts (student, teacher, parent; an admin
+only on a marked demo database, see test_commission_demo.py).
 Needs SMARTTRACK_TEST_DATABASE_URL (name must contain "test"). Accounts are fictional; SMTP is mocked."""
 import logging
 
@@ -75,7 +76,7 @@ def test_accounts_outside_the_allowlist_still_need_a_code(monkeypatch, email):
 
 
 def test_an_admin_can_never_be_allowlisted(monkeypatch):
-    demo_on(monkeypatch, ALLOWED + ',admin@demo.test')            # four entries: the whole list is refused
+    demo_on(monkeypatch, ALLOWED + ',admin@demo.test')            # listed, but an admin outside a marked demo database
     c = TestClient(app.app)
     with Outbox():
         assert start_login(c, 'admin@demo.test').headers['location'] == '/login/code'
@@ -101,7 +102,8 @@ def test_demo_mode_off_restores_the_code_step(monkeypatch, mode, email):
 
 def test_demo_mode_without_an_allowlist_or_with_too_many_accounts_allows_nobody(monkeypatch):
     monkeypatch.setenv('DEMO_MODE', '1')
-    for emails in (None, '', ' , ', ALLOWED + ',other-student@demo.test'):
+    # Five entries is one more than DEMO_MAX_ACCOUNTS (four): the whole list is refused.
+    for emails in (None, '', ' , ', ALLOWED + ',other-student@demo.test,extra@demo.test'):
         if emails is None:
             monkeypatch.delenv('DEMO_LOGIN_EMAILS', raising=False)
         else:

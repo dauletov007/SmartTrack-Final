@@ -207,6 +207,8 @@ def current(req):
     with db() as c:u=c.execute('SELECT * FROM users WHERE id=%s',(uid,)).fetchone()
     if not u or u['blocked'] or not u['verified'] or u['session_version']!=req.session.get('sv'):return None
     if u['role']=='teacher' and u['teacher_status']!='approved':return None
+    if req.session.get('demo') and not demo_login_allowed(u):
+        req.session.clear();return None    # demo access expired or was withdrawn: sign in normally (with the emailed code)
     return u
 
 def view(req,page,**extra):
@@ -429,15 +431,35 @@ def send_login_code(u,resend=False):
         return 'failed'
     return 'sent'
 
-# --- Demo mode (defense demo only) ---------------------------------------------------------------------------------
-# Off by default. With DEMO_MODE=1 the accounts listed in DEMO_LOGIN_EMAILS (comma separated, at most three, never an
-# admin) sign in with their password alone. Every other account, and every account when the mode is off, still needs the
-# emailed code. The password check and the blocked / unverified / unapproved-teacher checks run first, as always.
-DEMO_MAX_ACCOUNTS=3
+# --- Demo mode (defense / exam-commission demo only) ----------------------------------------------------------------
+# Off by default. With DEMO_MODE=1 the accounts listed in DEMO_LOGIN_EMAILS (comma separated, at most four) sign in with
+# their password alone. Every other account, and every account when the mode is off, still needs the emailed code. The
+# password check and the blocked / unverified / unapproved-teacher checks run first, as always.
+# DEMO_ACCESS_EXPIRES (ISO date-time with a UTC offset, e.g. 2026-12-14T23:59:59+05:00) ends password-only access at that
+# moment; sessions opened that way are signed out on their next request. An unreadable value disables demo access.
+# A listed administrator gets password-only access only when all of these hold, so the real Main Admin never can:
+#   - the address is on a reserved .example domain (it can never be a real mailbox),
+#   - DEMO_ACCESS_EXPIRES is set and still in the future,
+#   - the database is a separate demo database, marked by demo_data.py (table demo_environment; production has none).
+DEMO_MAX_ACCOUNTS=4
 DEMO_ROLES=('student','teacher','parent')
+DEMO_ADMIN_DOMAIN='.example'
+
+def demo_expires():
+    """Timestamp at which demo access ends; None when DEMO_ACCESS_EXPIRES is not set; 0 (already over) when unreadable."""
+    raw=os.getenv('DEMO_ACCESS_EXPIRES','').strip()
+    if not raw:return None
+    try:
+        moment=datetime.fromisoformat(raw)
+        if moment.tzinfo is None:raise ValueError('no UTC offset')
+        return moment.timestamp()
+    except ValueError:
+        logger.error('DEMO_ACCESS_EXPIRES is not an ISO date-time with a UTC offset; demo sign-in is disabled.');return 0
 
 def demo_accounts():
     if os.getenv('DEMO_MODE','')!='1':return frozenset()
+    ends=demo_expires()
+    if ends is not None and time.time()>=ends:return frozenset()
     emails=frozenset(e.strip().lower() for e in os.getenv('DEMO_LOGIN_EMAILS','').split(',') if e.strip())
     if len(emails)>DEMO_MAX_ACCOUNTS:
         logger.error('DEMO_LOGIN_EMAILS lists more than %d accounts; demo sign-in is disabled.',DEMO_MAX_ACCOUNTS);return frozenset()
@@ -445,8 +467,17 @@ def demo_accounts():
 
 if os.getenv('DEMO_MODE','')=='1':logger.warning('DEMO_MODE is on: up to %d allowlisted accounts sign in with a password only. Never enable it on the main site.',DEMO_MAX_ACCOUNTS)
 
+def is_demo_database():
+    """True only for a database prepared by demo_data.py (it creates the demo_environment marker table)."""
+    with db() as c:
+        if not c.execute("SELECT to_regclass('public.demo_environment') AS t").fetchone()['t']:return False
+        return bool(c.execute('SELECT 1 FROM demo_environment LIMIT 1').fetchone())
+
 def demo_login_allowed(u):
-    return u['role'] in DEMO_ROLES and u['email'].lower() in demo_accounts()
+    email=u['email'].lower()
+    if email not in demo_accounts():return False
+    if u['role'] in DEMO_ROLES:return True
+    return (u['role']=='admin' and email.endswith(DEMO_ADMIN_DOMAIN) and demo_expires() is not None and is_demo_database())
 
 ASSISTANT_DEMO_MAX=10
 
@@ -491,6 +522,7 @@ def login(req:Request,email:str=Form(...),password:str=Form(...),csrf_token:str=
     if u['role']=='teacher' and u['teacher_status']!='approved':return go(email_step('/teacher-approval', email))
     if demo_login_allowed(u):
         language=req.session.get('lang','en');req.session.clear();req.session['uid']=u['id'];req.session['sv']=u['session_version'];req.session['lang']=language
+        req.session['demo']=True      # password-only session: ends when demo access ends (see current())
         return go('/dashboard')
     result=send_login_code(u)
     if result=='failed':return view(req,'login',error=_('We could not send the login code. You are not signed in. Please try again in a moment.'))
