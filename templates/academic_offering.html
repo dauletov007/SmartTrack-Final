@@ -128,7 +128,7 @@
   {% if prefinal %}<div class="table-wrap"><table class="table"><thead><tr><th>{{ _('Assessment') }}</th><th class="num">{{ _('Max score') }}</th><th class="num">{{ _('Weight') }}</th><th class="num">{{ _('Grades') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead><tbody>
   {% for a in prefinal %}<tr><td><span class="strong">{{a.title}}</span>{% if a.description %}<span class="sub pre-line">{{a.description}}</span>{% endif %}{% if a.edits %}<span class="sub">{{ _('edited {n}×', n=a.edits) }}</span>{% endif %}</td>
     <td class="num">{{a.max_score|num}}</td><td class="num strong">{{a.weight|num}}%</td><td class="num">{{a.roster_grade_count}} / {{students|length}}</td><td>{{ row_actions(a) }}</td></tr>{% endfor %}</tbody>
-  <tfoot><tr><td class="strong" style="padding-left:18px">{{ _('Total Pre-Final') }}</td><td></td><td class="num strong">{{st.prefinal_allocated|num}}%</td><td colspan="2" class="small muted">{{ _('Complete') if st.prefinal_complete else (st.prefinal_remaining|num ~ '% remaining') }}</td></tr></tfoot></table></div>
+  <tfoot><tr><td class="strong" style="padding-left:18px">{{ _('Total Pre-Final') }}</td><td></td><td class="num strong">{{st.prefinal_allocated|num}}%</td><td colspan="2" class="small muted">{{ _('Complete') if st.prefinal_complete else _('{n}% remaining', n=st.prefinal_remaining|num) }}</td></tr></tfoot></table></div>
   {% else %}{{ ui.empty(_('No Pre-Final assessments yet'), _('Distribute 60% of the course grade over one or more assessments, e.g. Midterm 1 (20%), Midterm 2 (20%), Class activities (20%).') if can_define else '', 'clipboard', _('Create assessment') if can_define else None, 'dlg-prefinal' if can_define else None) }}{% endif %}
   <div class="card-foot"><span>{{ _('Contribution = score ÷ max score × weight. Assessments are usable for grading as soon as they are saved.') }}</span></div>
 </section>
@@ -279,7 +279,7 @@
       <div class="form-row">
         <div class="field"><label for="{{id}}-max">{{ _('Maximum score') }}<span class="req">*</span></label><input id="{{id}}-max" name="max_score" inputmode="decimal" placeholder="100" required></div>
         {% if with_weight %}<div class="field"><label for="{{id}}-w">{{ _('Weight (%)') }}{% if not with_category %}<span class="req">*</span>{% endif %}</label><input id="{{id}}-w" name="weight" inputmode="decimal" placeholder="20" {{'required' if not with_category}}><span class="hint">{{ _('{n}% of 60% still available (plus this assessment’s current weight)', n=structure.prefinal_remaining|num) if is_edit else _('{n}% of 60% still available', n=structure.prefinal_remaining|num) }}.</span></div>
-        {% else %}<div class="field"><label>{{ _('Weight') }}</label><input value="40% (fixed)" disabled></div>{% endif %}
+        {% else %}<div class="field"><label>{{ _('Weight') }}</label><input value="{{ _('40% (fixed)') }}" disabled></div>{% endif %}
       </div>
       {% if is_edit %}<p class="hint">{{ _('Saved grades are kept. A lower maximum is refused if any saved score is above it. Changes are recorded in the assessment history.') }}</p>
       {% else %}<p class="hint">{{ _('Scale: points from 0 to the maximum (decimals allowed). Grades can be entered as soon as it is saved.') }}</p>{% endif %}

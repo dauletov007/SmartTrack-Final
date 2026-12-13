@@ -354,7 +354,7 @@
  "Course grade": "Оценка за курс",
  "Course grade %": "Оценка за курс, %",
  "Course grade = Pre-Final (60%) + Final Exam (40%); each assessment contributes score ÷ max × weight. Until every assessment is graded, the percentage of graded work is shown as provisional (ungraded work is never counted as zero). Pass at 50% or more. Letters and grade points: A 95+ (4.00), A- 90 (3.67), B+ 85 (3.33), B 80 (3.00), B- 75 (2.67), C+ 70 (2.33), C 65 (2.00), C- 60 (1.67), D+ 55 (1.33), D 50 (1.00), FX 25–49 and F below 25 (0.00). Low-performance warning below 60%.": "Оценка за курс = Текущая успеваемость (60%) + Итоговый экзамен (40%); каждое задание даёт балл ÷ максимум × вес. Пока оценены не все задания, процент по оценённым работам показывается как предварительный (неоценённые работы никогда не считаются нулём). Зачёт — от 50%. Буквенные оценки и баллы: A 95+ (4.00), A- 90 (3.67), B+ 85 (3.33), B 80 (3.00), B- 75 (2.67), C+ 70 (2.33), C 65 (2.00), C- 60 (1.67), D+ 55 (1.33), D 50 (1.00), FX 25–49 и F ниже 25 (0.00). Предупреждение о низкой успеваемости — ниже 60%.",
- "Course grade = Pre-Final 60% + Final Exam 40% (score ÷ max × weight); provisional = weighted % of graded work; A≥90 B≥80 C≥70 D≥60 E≥50 F<50; Pass ≥50%; warning <60%": "Оценка за курс = Текущая успеваемость 60% + Итоговый экзамен 40% (балл ÷ максимум × вес); предварительная = взвешенный % по оценённым работам; A≥90 B≥80 C≥70 D≥60 E≥50 F<50; зачёт ≥50%; предупреждение <60%",
+ "Course grade = Pre-Final 60% + Final Exam 40% (score ÷ max × weight); provisional = weighted % of graded work; {scale}; Pass ≥50%; warning <60%": "Оценка за курс = Текущая успеваемость 60% + Итоговый экзамен 40% (балл ÷ максимум × вес); предварительная = взвешенный % по оценённым работам; {scale}; зачёт ≥50%; предупреждение <60%",
  "Course not found": "Курс не найден",
  "Course not found.": "Курс не найден.",
  "Course outcome": "Итог курса",
@@ -1703,5 +1703,6 @@
  "Enter a valid email address.": "Введите корректный адрес электронной почты.",
  "Email changed to {email}.": "Адрес электронной почты изменён на {email}.",
  "Disconnected.": "Связь удалена.",
- "Password changed. Log in with your new password.": "Пароль изменён. Войдите с новым паролем."
+ "Password changed. Log in with your new password.": "Пароль изменён. Войдите с новым паролем.",
+ "{n}% remaining": "осталось {n}%"
 }

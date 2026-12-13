@@ -147,6 +147,17 @@ def test_no_language_ternaries_left_in_templates():
             assert "'on'" in line or 'aria-current' in line, (f.name, line)
 
 
+
+def test_no_english_words_glued_into_templates_outside_the_translator():
+    """QA audit: '…% remaining' and a disabled '40% (fixed)' field stayed English on Russian pages."""
+    for f in (ROOT / 'templates').glob('*.html'):
+        text = f.read_text()
+        # Concatenated literals may only be URL pieces ('?tab=…', '&mode=…', '#register').
+        for m in re.finditer(r"~\s*'([^'\n{}]*)'", text):
+            assert not re.search(r'[A-Za-z]{3,}', m.group(1)) or m.group(1)[:1] in '?&#/', (f.name, m.group(0))
+        for m in re.finditer(r'<input[^>]*\bvalue="([^"{]*[A-Za-z]{3,}[^"{]*)"[^>]*\bdisabled', text):
+            raise AssertionError((f.name, m.group(0)))
+
 # ======================================================================= database-backed checks
 @pytest.fixture(scope='module', autouse=True)
 def database():
