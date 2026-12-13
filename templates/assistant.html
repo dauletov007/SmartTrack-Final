@@ -1,0 +1,49 @@
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}
+{% set nav_active = 'assistant' %}{% set page_title = _('AI Assistant') %}
+{% block page %}
+{%- set q = [] -%}
+{%- if perf_semester %}{% set _x = q.append('semester=%d' % perf_semester.id) %}{% endif -%}
+{%- if child %}{% set _x = q.append('child=%d' % child.id) %}{% endif -%}
+{%- set qs = ('?' ~ q|join('&')) if q else '' -%}
+<div class="ai-page">
+  <div class="ai-head">
+    <h1 class="page-title"><span class="ai-mark">{{ ui.icon('sparkle') }}</span>{{ _('AI Assistant') }}</h1>
+    <div class="ai-tools">
+      {% if user.role == 'parent' and children|length > 1 %}
+      <form method="get" action="/assistant" class="ai-select"><label class="sr-only" for="ai-child">{{ _('Child') }}</label>
+        <select id="ai-child" name="child" class="input" data-autosubmit>{% for k in children %}<option value="{{k.id}}" {{'selected' if child and k.id==child.id}}>{{k.full_name}}</option>{% endfor %}</select>
+        <noscript><button class="btn sm">{{ _('Show') }}</button></noscript></form>
+      {% endif %}
+      {% if perf_semesters %}
+      <form method="get" action="/assistant" class="ai-select">{% if child %}<input type="hidden" name="child" value="{{child.id}}">{% endif %}
+        <label class="sr-only" for="ai-sem">{{ _('Semester') }}</label>
+        <select id="ai-sem" name="semester" class="input" data-autosubmit>{% for s in perf_semesters %}<option value="{{s.id}}" {{'selected' if perf_semester and s.id==perf_semester.id}}>{{s.label}}</option>{% endfor %}</select>
+        <noscript><button class="btn sm">{{ _('Show') }}</button></noscript></form>
+      {% endif %}
+      <form method="post" action="/assistant/new{{ qs }}">{{ ui.csrf_input() }}<button class="btn sm" type="submit">{{ ui.icon('plus') }}{{ _('New Chat') }}</button></form>
+    </div>
+  </div>
+
+  <section class="ai-chat card" aria-label="{{ _('Conversation') }}">
+    <div class="ai-log" id="ai-log" aria-live="polite">
+      <div class="ai-empty" id="ai-empty" {% if turns %}hidden{% endif %}>
+        <span class="ai-mark lg">{{ ui.icon('sparkle') }}</span>
+        <h2>{{ _('How can I help you today?') }}</h2>
+        <div class="ai-suggest">{% for s in suggestions %}<button type="button" class="ai-chip" data-ai-suggest>{{ s }}</button>{% endfor %}</div>
+      </div>
+      {% for t in turns %}
+        {% if t.role == 'user' %}<div class="ai-msg user"><div class="ai-bubble">{{ t.text }}</div></div>
+        {% else %}<div class="ai-msg bot"><div class="ai-bubble">{{ t.html }}{% if t.links %}<div class="ai-links">{% for l in t.links %}<a class="btn sm" href="{{ l.href }}">{{ l.label }} {{ ui.icon('chevron') }}</a>{% endfor %}</div>{% endif %}</div></div>{% endif %}
+      {% endfor %}
+      <div id="chat-end"></div>
+    </div>
+    <form class="ai-input" id="ai-form" method="post" action="/assistant/message{{ qs }}" data-error="{{ _('The assistant could not answer. Try again.') }}">
+      {{ ui.csrf_input() }}
+      <label class="sr-only" for="ai-text">{{ _('Message') }}</label>
+      <textarea id="ai-text" name="message" rows="1" maxlength="{{ max_input }}" required placeholder="{{ _('Ask about SmartTrack…') }}"></textarea>
+      <button class="btn primary icon-only ai-send" type="submit" aria-label="{{ _('Send') }}" title="{{ _('Send') }}">{{ ui.icon('arrow-up') }}</button>
+    </form>
+  </section>
+  <p class="small muted ai-note">{{ _('Conversations are temporary and are cleared with New Chat or when you sign out.') }}{% if not ai_enabled %} {{ _('Answers come from built-in SmartTrack help and your own data.') }}{% endif %}</p>
+</div>
+{% endblock %}

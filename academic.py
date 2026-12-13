@@ -699,51 +699,125 @@ def structure_complete(row):
     return Decimal(str(row['prefinal_weight'])) == perf.PREFINAL_WEIGHT and bool(row['has_final'])
 
 
-def overview_data(c, u, semester=0):
-    """Data for the role overview on /dashboard (read-only)."""
+def course_rows(rec, gpa=None):
+    """Course performance table rows: Pre-Final and Final Exam points come from the graded, counted assessments of
+    each course (None while nothing in that part is graded, never zero); grade points from the GPA rules."""
+    points = {r['offering']['id']: r for r in (gpa or {}).get('semester_rows', [])}
+    rows = []
+    for cr in rec['courses']:
+        parts = {}
+        for key in ('prefinal', 'final'):
+            got = [a['contribution'] for a in cr['assessments'] if a['category'] == key and a['graded'] and a['counted']]
+            parts[key] = sum(got) if got else None
+        g = points.get(cr['offering']['id'])
+        rows.append({'cr': cr, 'prefinal': parts['prefinal'], 'final': parts['final'],
+                     'points': g['points'] if g else None})
+    return rows
+
+
+def recent_grades(rec, n=6):
+    """Latest recorded grades of a student record (graded assessments only), newest first."""
+    items = [(cr, a) for cr in rec['courses'] for a in cr['assessments'] if a['graded']]
+    items.sort(key=lambda x: x[1].get('updated_at') or x[1].get('graded_at') or 0, reverse=True)
+    return items[:n]
+
+
+def student_overview(c, sid, semester=0):
+    """Academic summary of one student for the selected (default: current) semester."""
     import performance as perf
+    import gpa as gpa_rules
+    semesters = perf.student_semesters(c, sid)
+    sem = perf.pick_semester(c, semesters, semester)
+    rec = perf.student_record(c, sid, sem['id']) if sem else perf.build_record(c, sid, [])
+    gpa = gpa_rules.student_gpa(c, sid, sem['id'] if sem else None)
+    active = sum(1 for cr in rec['courses'] if cr['offering']['status'] == 'active' and cr['offering']['semester_status'] != 'closed')
+    return {'perf_semesters': semesters, 'perf_semester': sem, 'perf': rec, 'gpa': gpa, 'active_courses': active,
+            'course_rows': course_rows(rec, gpa), 'recent': recent_grades(rec)}
+
+
+def offering_stats(c, offerings):
+    """Per-course and per-group averages and at-risk students over the current rosters of the given offerings.
+    Course average = mean of the students' course percentages (final or provisional; students without graded work
+    are skipped, never counted as zero). Risk flags are the existing ones (low grade below 60%, absence above 30%)."""
+    import performance as perf
+    by_course, by_group, low, absent, students = [], {}, [], [], {}
+    att = {'present': 0, 'absent': 0, 'excused': 0}
+    for o in offerings:
+        avgs = []
+        roster = perf.offering_roster(c, o['id'])
+        for s in roster:
+            cr = perf.build_record(c, s['id'], [o])['courses'][0]
+            flags = students.setdefault(s['id'], set())
+            for k in att:
+                att[k] += cr['att'][k]
+            if cr['average'] is not None:
+                avgs.append(cr['average'])
+            if cr['low_grade']:
+                low.append({'student': s, 'offering': o, 'cr': cr})
+                flags.add('grade')
+            if cr['low_attendance']:
+                absent.append({'student': s, 'offering': o, 'cr': cr})
+                flags.add('attendance')
+        by_course.append({'offering': o, 'students': len(roster), 'average': perf.mean(avgs), 'graded': len(avgs)})
+        by_group.setdefault(o['group_code_snapshot'] or '—', []).extend(avgs)
+    risk = {'ok': sum(1 for f in students.values() if not f), 'grade': sum(1 for f in students.values() if f == {'grade'}),
+            'attendance': sum(1 for f in students.values() if f == {'attendance'}),
+            'both': sum(1 for f in students.values() if len(f) == 2)}
+    return {'by_course': by_course,
+            'by_group': [{'group': k, 'average': perf.mean(v), 'graded': len(v)} for k, v in sorted(by_group.items())],
+            'student_total': len(students), 'at_risk': sum(1 for f in students.values() if f), 'risk': risk,
+            'average': perf.mean([r['average'] for r in by_course if r['average'] is not None]),
+            'low_students': low, 'absent_students': absent, 'att': att,
+            'attendance': perf.attendance_pct(att['present'], att['absent'])}
+
+
+def active_offerings(c, ids):
+    import performance as perf
+    return c.execute('SELECT ' + perf.OFFERING_COLUMNS + ' ' + perf.OFFERING_FROM +
+                     ' WHERE o.id=ANY(%(ids)s) ORDER BY sub.code, o.group_code_snapshot', {'ids': ids or [0]}).fetchall()
+
+
+def teacher_overview(c, tid):
+    """Teaching summary over the teacher's own active courses (open semesters) only."""
+    import performance as perf
+    rows = teacher_courses(c, tid)
+    active = [r for r in rows if r['status'] == 'active' and r['semester_status'] != 'closed']
+    ids = [r['id'] for r in active]
+    offerings = active_offerings(c, ids)
+    out = offering_stats(c, offerings)
+    missing = c.execute('''SELECT a.id,a.title,a.category,a.max_score,o.id offering_id,sub.code,sub.name,o.group_code_snapshot,
+            ''' + perf.roster_count_sql() + ''' roster,
+            (SELECT COUNT(*) FROM grades g WHERE g.assessment_id=a.id) graded
+            FROM assessments a JOIN course_offerings o ON o.id=a.offering_id JOIN subjects sub ON sub.id=o.subject_id
+            WHERE o.id=ANY(%(ids)s) AND a.max_score>0 ORDER BY a.id''', {'ids': ids or [0]}).fetchall()
+    missing = [dict(m, missing=m['roster'] - m['graded']) for m in missing if m['roster'] > m['graded']]
+    missing.sort(key=lambda m: -m['missing'])
+    activity = c.execute('''SELECT a.action,a.details,a.created_at FROM audit a
+        WHERE a.actor_id=%s AND (a.action LIKE 'grade.%%' OR a.action LIKE 'assessment.%%')
+        ORDER BY a.id DESC LIMIT 8''', (tid,)).fetchall()
+    out.update({'courses': active, 'group_total': len({o['group_id'] for o in offerings if o['group_id']}),
+                'missing': missing[:8], 'missing_total': len(missing), 'activity': activity})
+    return out
+
+
+def overview_data(c, u, semester=0, child=0):
+    """Data for the role overview on /dashboard (read-only)."""
     out = {'semester': current_semester_row(c)}
     if u['role'] == 'teacher':
-        rows = teacher_courses(c, u['id'])
-        active = [r for r in rows if r['status'] == 'active' and r['semester_status'] != 'closed']
-        out['courses'] = active
-        out['student_total'] = c.execute("""SELECT COUNT(DISTINCT su.id) n FROM course_offerings o
-            JOIN semesters s ON s.id=o.semester_id JOIN users su ON su.role='student' AND NOT su.blocked
-            WHERE o.teacher_id=%(tid)s AND o.status='active' AND s.status<>'closed' AND """ + perf.enrolled_sql('su.id'),
-                                         {'tid': u['id']}).fetchone()['n']
-        out['incomplete_total'] = sum(1 for r in active if not structure_complete(r))
-        out['grades_total'] = sum(r['grade_count'] for r in rows)
-        import schedule as sch
-        out['schedule'] = sch.schedule_for(c, u)
-        out['activity'] = c.execute('''SELECT a.action,a.details,a.created_at FROM audit a
-            WHERE a.actor_id=%s AND (a.action LIKE 'grade.%%' OR a.action LIKE 'assessment.%%')
-            ORDER BY a.id DESC LIMIT 8''', (u['id'],)).fetchall()
+        out.update(teacher_overview(c, u['id']))
     elif u['role'] == 'student':
-        import schedule as sch
-        out['schedule'] = sch.schedule_for(c, u)
         out['group'] = current_group_row(c, u['id'])
-        out['courses'] = student_courses(c, u['id'])
-        out['grades'] = sorted(student_grades(c, u['id']), key=lambda g: g['updated_at'] or 0, reverse=True)
-        # US16/US17 performance dashboard for the selected (default: current) semester.
-        semesters = perf.student_semesters(c, u['id'])
-        sem = perf.pick_semester(c, semesters, semester)
-        out['perf_semesters'] = semesters
-        out['perf_semester'] = sem
-        out['perf'] = perf.student_record(c, u['id'], sem['id']) if sem else perf.build_record(c, u['id'], [])
-        import gpa as gpa_rules
-        out['gpa'] = gpa_rules.student_gpa(c, u['id'], sem['id'] if sem else None)       # the student's own GPA only
+        out.update(student_overview(c, u['id'], semester))
     elif u['role'] == 'parent':
         kids = c.execute('''SELECT u.id,u.full_name,u.email FROM parent_links l JOIN users u ON u.id=l.student_id
             WHERE l.parent_id=%s AND u.role='student' ORDER BY u.full_name''', (u['id'],)).fetchall()
-        children = []
-        for k in kids:
-            grades = sorted(student_grades(c, k['id']), key=lambda g: g['updated_at'] or 0, reverse=True)
-            sem = perf.pick_semester(c, perf.student_semesters(c, k['id']))
-            rec = perf.student_record(c, k['id'], sem['id']) if sem else perf.build_record(c, k['id'], [])
-            children.append({'id': k['id'], 'full_name': k['full_name'], 'email': k['email'],
-                             'group': current_group_row(c, k['id']), 'courses': student_courses(c, k['id']),
-                             'grades': grades[:4], 'grade_count': len(grades), 'perf': rec, 'perf_semester': sem})
-        out['children'] = children
+        out['children'] = kids
+        # Only a linked child can be selected; anything else falls back to the first linked child.
+        sel = next((k for k in kids if k['id'] == child), kids[0] if kids else None)
+        out['child'] = sel
+        if sel:
+            out['child_group'] = current_group_row(c, sel['id'])
+            out.update(student_overview(c, sel['id'], semester))
     return out
 
 
@@ -897,8 +971,21 @@ def install(app, db, view, require, guard, now, audit, go):
                 'teachers': one("SELECT COUNT(*) AS n FROM users WHERE role='teacher' AND verified AND teacher_status='approved' AND NOT blocked"),
                 'pending_teachers': one("SELECT COUNT(*) AS n FROM users WHERE role='teacher' AND verified AND teacher_status='pending_approval' AND NOT blocked"),
                 'pending_requests': one("SELECT COUNT(*) AS n FROM group_join_requests WHERE status='pending'"),
+                'parents': one("SELECT COUNT(*) AS n FROM users WHERE role='parent' AND NOT blocked"),
+                'retakes': one('''SELECT COUNT(*) AS n FROM retake_enrollments rt JOIN course_outcomes oc ON oc.id=rt.outcome_id
+                                  WHERE rt.status='pending' AND oc.superseded_at IS NULL'''),
             }
             sem = current_semester(c)
+            # Active courses of open semesters with neither weekly slots nor dated classes.
+            unscheduled = c.execute('''SELECT o.id,sub.code,sub.name,o.group_code_snapshot,s.label
+                FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id JOIN semesters s ON s.id=o.semester_id
+                WHERE o.status='active' AND s.status<>'closed'
+                AND NOT EXISTS (SELECT 1 FROM class_slots cl WHERE cl.offering_id=o.id AND cl.status='active')
+                AND NOT EXISTS (SELECT 1 FROM class_sessions cs WHERE cs.offering_id=o.id)
+                ORDER BY sub.code, o.group_code_snapshot''').fetchall()
+            analytics = offering_stats(c, active_offerings(c, [r['id'] for r in c.execute(
+                "SELECT o.id FROM course_offerings o WHERE o.status='active' AND o.semester_id=%s",
+                (sem['id'] if sem else 0,)).fetchall()]))
             offerings = c.execute('''SELECT o.id,sub.code,sub.name,s.label,s.status semester_status,o.group_code_snapshot,
                 t.full_name teacher_name,
                 ''' + perf.roster_count_sql() + ''' students,
@@ -909,7 +996,7 @@ def install(app, db, view, require, guard, now, audit, go):
             events = c.execute('''SELECT a.*,u.full_name actor FROM audit a LEFT JOIN users u ON u.id=a.actor_id
                 ORDER BY a.id DESC LIMIT 10''').fetchall()
         return view(req, 'academic_admin', heading=_('Overview'), section='overview', counts=counts, semester=sem,
-                    offerings=offerings, events=events)
+                    offerings=offerings, events=events, unscheduled=unscheduled, analytics=analytics)
 
     @app.get('/academic/courses')
     def courses(req: Request, q: str = '', semester: int = 0, group: int = 0, teacher: int = 0, status: str = '',
@@ -1522,41 +1609,17 @@ def install(app, db, view, require, guard, now, audit, go):
 
     @app.get('/academic/my-group')
     def my_group(req: Request):
-        """Student: current group, membership history and join request (read-only except the request form)."""
-        u = require(req, 'student')
-        with db() as c:
-            groups = c.execute('SELECT id,group_code FROM academic_groups WHERE deleted_at IS NULL ORDER BY group_code').fetchall()
-            current = current_group_row(c, u['id'])
-            pending = c.execute('''SELECT g.group_code,r.created_at FROM group_join_requests r JOIN academic_groups g ON g.id=r.group_id
-                WHERE r.student_id=%s AND r.status='pending' ''', (u['id'],)).fetchone()
-            history = c.execute('''SELECT group_code_snapshot,since_at,until_at FROM group_memberships
-                WHERE student_id=%s ORDER BY since_at DESC, id DESC''', (u['id'],)).fetchall()
-            requests = c.execute('''SELECT r.status,r.created_at,r.reviewed_at,g.group_code FROM group_join_requests r
-                JOIN academic_groups g ON g.id=r.group_id WHERE r.student_id=%s ORDER BY r.id DESC LIMIT 10''', (u['id'],)).fetchall()
-            classmates = c.execute('''SELECT COUNT(*) n FROM group_memberships m WHERE m.group_id=%s AND m.until_at IS NULL''',
-                                   (current['id'] if current else 0,)).fetchone()['n']
-            courses = student_courses(c, u['id'])
-        return view(req, 'academic_join', heading=_('My Group'), groups=groups, current=current, pending=pending,
-                    history=history, requests=requests, classmates=classmates, courses=courses)
+        """Groups are assigned by administrators only; the student's current group is shown in the profile."""
+        require(req, 'student')
+        return go('/profile#academic')
 
     @app.post('/academic/group/request')
     def join_request(req: Request, group_id: int = Form(0), csrf_token: str = Form(...)):
         guard(req, csrf_token)
-        u = require(req, 'student')
-        back = '/academic/join'
-        try:
-            with db() as c:
-                if c.execute('SELECT id FROM group_memberships WHERE student_id=%s AND until_at IS NULL', (u['id'],)).fetchone():
-                    raise FormError(409, _('You are already in a group. Ask the administrator for a transfer.'), back)
-                if not c.execute('SELECT id FROM academic_groups WHERE id=%s AND deleted_at IS NULL', (group_id,)).fetchone():
-                    raise FormError(404, _('Choose an existing group.'), back)
-                if c.execute("SELECT id FROM group_join_requests WHERE student_id=%s AND status='pending'", (u['id'],)).fetchone():
-                    raise FormError(409, _('You already have a pending request.'), back)
-                c.execute('INSERT INTO group_join_requests(student_id,group_id,created_at) VALUES(%s,%s,%s)', (u['id'], group_id, now()))
-        except UniqueViolation:
-            raise FormError(409, _('You already have a pending request.'), back)
-        notice(req, _('Request sent. An administrator will review it.'))
-        return go('/academic')
+        require(req, 'student')
+        # Students no longer choose or change their own group: assignment and transfers are made by administrators.
+        # Requests sent before this change stay in group_join_requests for administrators to review.
+        raise FormError(403, _('Academic groups are assigned by an administrator. Contact an administrator to change your group.'), '/profile#academic')
 
     @app.post('/academic/group/requests/review')
     def review_requests(req: Request, ids: List[int] = Form([]), decision: str = Form(''), csrf_token: str = Form(...)):

@@ -34,7 +34,10 @@ def test_sidebars_without_redundant_links():
     for kept in ("'Overview'", "'My Courses'", "'Reports'", "'Class Comparison'", "'Profile'"):
         assert kept in teacher
     parent = shell.split("role == 'parent'")[1].split('{%- else')[0]
-    assert "'Attendance'" not in parent and "'Child Performance'" in parent
+    for kept in ("'Child Performance'", "'Grades'", "'Attendance'", "'Profile'"):   # Stage 2 parent navigation
+        assert kept in parent
+    student = shell.split("role == 'student'")[1].split('elif')[0]
+    assert "'My Group'" not in student and '/academic/my-group' not in student
 
 
 def test_no_approval_ui_left_in_templates():
@@ -432,6 +435,6 @@ def test_teacher_navigation_and_parent_attendance_tab():
                                       'student_id': [w.s1, w.s2], 'status': ['absent', 'present']})
     p = Session('parent@test.io')
     nav = p.get('/dashboard').text.split('class="sb-nav"')[1].split('</nav>')[0]
-    assert re.findall(r'<span>([^<]+)</span>', nav) == ['Overview', 'Child Performance', 'Schedule', 'Profile']
+    assert re.findall(r'<span>([^<]+)</span>', nav) == ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile']
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
     assert 'attendance-summary' in page and 'Schedule not set' in page and 'Retake required' not in page      # unscheduled legacy attendance: no absence figure, no alert

@@ -16,7 +16,9 @@
     ('assessments',_('Assessments'),'/academic/assessments','clipboard', 0),
     ('reports',_('Reports'),'/academic/reports','download', 0),
     ('users',_('Users'),'/admin/users','user', 0),
-    ('activity',_('Activity log'),'/admin/activity','activity', 0)] -%}
+    ('activity',_('Activity log'),'/admin/activity','activity', 0),
+    ('assistant',_('AI Assistant'),'/assistant','sparkle', 0),
+    ('profile',_('Profile'),'/profile','settings', 0)] -%}
 {%- elif role == 'teacher' -%}
   {%- set items = [
     ('overview',_('Overview'),'/dashboard','home', 0),
@@ -24,6 +26,7 @@
     ('schedule',_('Schedule'),'/academic/my-schedule','clock', 0),
     ('reports',_('Reports'),'/academic/reports','download', 0),
     ('compare',_('Class Comparison'),'/academic/teacher/compare','chart', 0),
+    ('assistant',_('AI Assistant'),'/assistant','sparkle', 0),
     ('profile',_('Profile'),'/profile','settings', 0)] -%}
 {%- elif role == 'student' -%}
   {%- set items = [
@@ -32,14 +35,17 @@
     ('schedule',_('Schedule'),'/academic/my-schedule','clock', 0),
     ('grades',_('Grades'),'/academic/my-grade-history','chart', 0),
     ('attendance',_('Attendance'),'/academic/my-attendance','check-square', 0),
-    ('group',_('My Group'),'/academic/my-group','group', 0),
+    ('assistant',_('AI Assistant'),'/assistant','sparkle', 0),
     ('profile',_('Profile'),'/profile','settings', 0)] -%}
 {%- elif role == 'parent' -%}
   {%- set child_url = ('/academic/parent/%d' % kids[0].id) if kids|length == 1 else '/academic/parent' -%}
   {%- set items = [
     ('overview',_('Overview'),'/dashboard','home', 0),
     ('child',_('Child Performance'), child_url ~ '?tab=courses','heart', 0),
+    ('grades',_('Grades'), child_url ~ '?tab=grades','chart', 0),
     ('schedule',_('Schedule'),'/academic/my-schedule','clock', 0),
+    ('attendance',_('Attendance'), child_url ~ '?tab=attendance','check-square', 0),
+    ('assistant',_('AI Assistant'),'/assistant','sparkle', 0),
     ('profile',_('Profile'),'/profile','settings', 0)] -%}
 {%- else -%}{%- set items = [] -%}{%- endif -%}
 <a class="skip" href="#main">{{ _('Skip to content') }}</a>

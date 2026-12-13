@@ -253,10 +253,10 @@ def test_us16_dashboard_metrics_charts_and_semesters():
     ok(w.attend({w.s1: 'absent', w.s2: 'present'}, day(2)))
     page = Session('alice@test.io').get('/dashboard').text
     # MATH = (90×10 + 70×10)/20 = 80% provisional; CS = 40%; overall = 60% (provisional); attendance 50%; 2 subjects
-    assert 'Overall average' in page and '60%' in page and 'Enrolled courses' in page
+    assert 'Average grade' in page and '60%' in page and 'Active courses' in page
     assert 'MATH101=80%' in page and 'CS201=40%' in page          # bar chart values match the database
-    assert '<polyline' in page and 'Performance over time' in page
-    assert 'Best-performing subjects' in page and 'Weakest subjects' in page
+    assert '<polyline' in page and 'Grade trend' in page
+    assert 'Course performance' in page and 'Pre-Final' in page and 'provisional' in page
     assert re.search(r'Absence</span><span class="stat-value"[^>]*>—<', page) and 'Schedule not set' in page
     # A previous semester with no data renders an empty state
     ok(w.admin.submit('/academic/semester', {'label': 'Old term', 'start_date': (w.start - timedelta(days=200)).isoformat(),
@@ -281,7 +281,8 @@ def test_us16_dashboard_metrics_charts_and_semesters():
 def test_us16_empty_dashboard():
     W()
     page = Session('carol@test.io').get('/dashboard').text
-    assert 'No grades in this semester yet' in page and 'N/A' in page and '<polyline' not in page
+    assert ('No grades in this semester yet' in page or 'No courses in this semester' in page) and '<polyline' not in page
+    assert re.search(r'id="gpa-semester".*?<span class="stat-value">—</span>', page, re.S)     # no GPA, never 0.00
 
 
 def test_us17_low_performance_alert_boundaries_and_updates():
@@ -449,7 +450,7 @@ def test_regression_grade_entry_edit_history_still_work_with_attendance():
     assert 'Recount' in Session('alice@test.io').get('/academic/grade/%d/history' % g['id']).text
 
 
-def test_parent_sidebar_has_no_separate_attendance_item_but_tab_works():
+def test_parent_sidebar_attendance_item_opens_the_attendance_tab():
     w = W()
     ok(w.attend({w.s1: 'present', w.s2: 'present'}, day(3)))
     ok(w.attend({w.s1: 'absent', w.s2: 'present'}, day(2)))
@@ -457,9 +458,9 @@ def test_parent_sidebar_has_no_separate_attendance_item_but_tab_works():
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
     nav = page.split('class="sb-nav"')[1].split('</nav>')[0]
     labels = re.findall(r'<span>([^<]+)</span>', nav)
-    assert labels == ['Overview', 'Child Performance', 'Schedule', 'Profile']
-    assert 'tab=attendance' not in nav
-    assert re.search(r'sb-link active" href="[^"]*\?tab=courses"', nav)          # Child Performance stays highlighted
+    assert labels == ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile']
+    assert re.search(r'sb-link active" href="[^"]*\?tab=attendance"', nav)       # Attendance is highlighted
+    assert len(re.findall(r'sb-link active', nav)) == 1
     # The Attendance tab, its percentages, history and US18 warnings are unchanged.
     tabs = page.split('class="tabs"')[1].split('</nav>')[0]
     for tab in ('Courses', 'Grades', 'Attendance', 'Grade history'):

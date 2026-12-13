@@ -18,9 +18,9 @@
 
 {% elif user.role=='student' %}
 <div class="page-head"><div><h1 class="page-title">{{ _('My Courses') }}</h1>
-  <div class="page-meta"><a class="chip" href="/academic/my-group">{{ ui.icon('group') }}{{ _('Group') }} <strong>{{group.group_code if group else 'not assigned'}}</strong></a><span class="chip">{{ ui.icon('calendar') }}{{ _('Semester') }} <strong>{{semester.label if semester else '—'}}</strong></span></div></div>
+  <div class="page-meta"><a class="chip" href="/profile#academic">{{ ui.icon('group') }}{{ _('Group') }} <strong>{{group.group_code if group else _('Not assigned')}}</strong></a><span class="chip">{{ ui.icon('calendar') }}{{ _('Semester') }} <strong>{{semester.label if semester else '—'}}</strong></span></div></div>
   <div class="page-actions"><a class="btn" href="/academic/my-grade-history">{{ ui.icon('chart') }}{{ _('All grades') }}</a></div></div>
-{% if not group %}<div class="banner info">{{ ui.icon('info') }}<span>{% if pending_request %}{{ _('Your request to join {group} is waiting for approval.', group=pending_request.group_code) }}{% else %}{{ _('You are not in an academic group yet, so only individually enrolled courses are shown.') if rows else _('You are not in an academic group yet, so no courses are shown.') }}{% endif %}</span>{% if not pending_request %}<a class="textlink" href="/academic/my-group">{{ _('Request to join') }}</a>{% endif %}</div>{% endif %}
+{% if not group %}<div class="banner info">{{ ui.icon('info') }}<span>{% if pending_request %}{{ _('Your request to join {group} is waiting for approval.', group=pending_request.group_code) }}{% else %}{{ _('No academic group assigned. Contact an administrator.') }}{% endif %}</span></div>{% endif %}
 {% if rows %}<div class="course-grid">{% for o in rows %}
   <a class="course-card" href="/academic/offering/{{o.id}}">
     <div class="cc-top"><span class="code">{{o.code}}</span>{% if o.is_current %}{{ ui.status('current',_('current')) }}{% else %}{{ ui.semester_badge(o.semester_status) }}{% endif %}</div>
