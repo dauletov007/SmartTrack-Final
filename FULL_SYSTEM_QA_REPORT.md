@@ -19,7 +19,7 @@ admin Overview still runs about 1,100 small queries (about 1 s with ~200 users).
 | Run | Tests | Passed | Failed | Skipped | Time |
 |---|---|---|---|---|---|
 | Initial (main + PR #11 fix) | 393 | 391 | 2 | 0 | 11 min 45 s |
-| Final (this branch) | FINAL_TOTAL | FINAL_PASSED | FINAL_FAILED | FINAL_SKIPPED | FINAL_TIME |
+| Final (this branch, commit 9b4a92f) | 414 | 414 | 0 | 0 | 11 min 36 s |
 
 The two initial failures were tests that still expected behaviour Stage 2 removed on purpose:
 
@@ -29,7 +29,8 @@ The two initial failures were tests that still expected behaviour Stage 2 remove
   "join a group" wording. It now checks the Stage 2 text ("No academic group assigned. Contact an administrator."),
   that the individually enrolled course is still shown, and that no My Group link is offered.
 
-No test was deleted, skipped or weakened.
+No test was deleted, skipped or weakened. The final count is higher because 21 regression tests were added. A run
+before the last fix had 413 passed and 1 failed: the flaky parent test described as bug 12 below.
 
 ## 2. Test data
 
