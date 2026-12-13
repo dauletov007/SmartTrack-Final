@@ -1,5 +1,5 @@
 {# Attendance register: read-only by default; "Edit attendance" opens per-student choices; saving asks for confirmation. #}
-{% import '_ui.html' as ui %}{% import '_perf.html' as pf %}
+{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
 
 {% macro counts_bar(k) -%}
 <div class="att-sum" aria-label="{{ _('Attendance summary') }}">
