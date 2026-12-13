@@ -446,7 +446,10 @@ def test_parent_sees_linked_child_read_only_and_not_others():
     p = Session('parent@test.io')
     assert 'Alice Brown' in p.get('/academic').text
     page = p.get('/academic/parent/%d' % w.s1).text
-    assert 'Mathematics' in page and 'John Smith' in page and 'Midterm' in page and '90' in page and '61' not in page
+    # Compare rendered score cells, not bare digits: the random form token or a timestamp can contain "61" (was flaky).
+    scores = re.findall(r'score-val"\s*>([\d.]+)', page)
+    assert 'Mathematics' in page and 'John Smith' in page and 'Midterm' in page and '90' in scores and '61' not in scores
+    assert 'Bob' not in page
     assert 'typo' in p.get('/academic/grade/%d/history' % g['id']).text
     # Unrelated student: no data.
     assert p.get('/academic/parent/%d' % w.s2).status_code == 404
