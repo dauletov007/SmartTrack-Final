@@ -70,10 +70,10 @@ def world():
 
 START = {'admin': '/academic/admin', 'teacher': '/dashboard', 'student': '/dashboard', 'parent': '/dashboard'}
 SIDEBAR = {
-    'admin': ['Overview', 'Courses', 'Groups', 'Semesters', 'Schedule', 'Retakes', 'Teachers', 'Assessments', 'Reports', 'Users', 'Activity log', 'Profile'],
-    'teacher': ['Overview', 'My Courses', 'Schedule', 'Reports', 'Class Comparison', 'Profile'],
-    'student': ['Overview', 'My Courses', 'Schedule', 'Grades', 'Attendance', 'Profile'],
-    'parent': ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'Profile'],
+    'admin': ['Overview', 'Courses', 'Groups', 'Semesters', 'Schedule', 'Retakes', 'Teachers', 'Assessments', 'Reports', 'Users', 'Activity log', 'AI Assistant', 'Profile'],
+    'teacher': ['Overview', 'My Courses', 'Schedule', 'Reports', 'Class Comparison', 'AI Assistant', 'Profile'],
+    'student': ['Overview', 'My Courses', 'Schedule', 'Grades', 'Attendance', 'AI Assistant', 'Profile'],
+    'parent': ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile'],
 }
 
 

@@ -52,7 +52,7 @@ def test_parent_portal_templates_and_routes():
     assert 'parent_links' in Path(app.ROOT/'academic.py').read_text()
     for name in ['academic_parent.html','academic_home.html','dashboard.html']:
         app.tpl.env.get_template(name)
-    assert 'href="/academic/parent/{{l.id}}"' in (app.ROOT/'templates/dashboard.html').read_text()
+    assert "'/academic/parent/%d' % child.id" in (app.ROOT/'templates/dashboard.html').read_text()   # the parent Overview links to the child's page
     client=TestClient(app.app)
     assert client.get('/academic/parent/1').status_code==403
 

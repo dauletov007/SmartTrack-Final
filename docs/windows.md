@@ -151,10 +151,10 @@ python -m pytest -q
 
 Without `SMARTTRACK_TEST_DATABASE_URL`, only the tests that do not need a database run (the others are skipped).
 
-## 8. Optional: enable the AI study assistant
+## 8. Optional: enable Gemini for the AI Assistant
 
-The assistant uses the Gemini API free tier and only answers the demo students, so it needs demo mode with fictional data
-(see the README). Create a key in Google AI Studio on a project without billing, set it in the terminal before starting the
+The AI Assistant works without a key, using SmartTrack's built-in help. Gemini (free tier) is used only for demo accounts
+with fictional data, so it needs demo mode (see the README). Create a key in Google AI Studio on a project without billing, set it in the terminal before starting the
 server — or put it in `.env` — and restart Uvicorn:
 
 ```powershell
@@ -165,7 +165,7 @@ $env:GEMINI_API_KEY = "PASTE_YOUR_KEY_HERE"
 $env:SMARTTRACK_AI_MODEL = "gemini-3.5-flash-lite"
 ```
 
-To turn the assistant off again in this terminal:
+To turn Gemini off again in this terminal (the built-in answers keep working):
 
 ```powershell
 Remove-Item Env:GEMINI_API_KEY

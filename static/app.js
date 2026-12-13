@@ -191,3 +191,58 @@
     }
   });
 })();
+
+/* AI Assistant: fetch-based chat with a thinking indicator. Answers are rendered on the server (escaped HTML from
+   assistant.render) and links come from the server's allowlist; nothing here builds HTML from user text. */
+(function () {
+  var form = document.getElementById('ai-form');
+  if (!form) return;
+  var text = document.getElementById('ai-text'), log = document.getElementById('ai-log');
+  var send = form.querySelector('.ai-send'), empty = document.getElementById('ai-empty'), end = document.getElementById('chat-end');
+  var busy = false;
+  function fit() { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight, 220) + 'px'; }
+  function update() { send.disabled = busy || !text.value.trim(); }
+  function scroll() { log.scrollTop = log.scrollHeight; }
+  function bubble(kind) {
+    var row = document.createElement('div'); row.className = 'ai-msg ' + kind;
+    var b = document.createElement('div'); b.className = 'ai-bubble'; row.appendChild(b);
+    log.insertBefore(row, end); if (empty) empty.hidden = true; return b;
+  }
+  text.addEventListener('input', function () { fit(); update(); });
+  text.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!send.disabled) form.requestSubmit(); }
+  });
+  document.querySelectorAll('[data-ai-suggest]').forEach(function (b) {
+    b.addEventListener('click', function () { text.value = b.textContent.trim(); fit(); update(); form.requestSubmit(); });
+  });
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = text.value.trim();
+    if (!msg || busy) return;
+    busy = true; update();
+    bubble('user').textContent = msg;
+    var thinking = bubble('bot'); thinking.classList.add('thinking');
+    thinking.innerHTML = '<span></span><span></span><span></span>';
+    thinking.setAttribute('aria-label', '…');
+    var data = new FormData(form);
+    text.value = ''; fit(); scroll();
+    fetch(form.action, { method: 'POST', body: data, headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        thinking.classList.remove('thinking'); thinking.removeAttribute('aria-label');
+        if (!res.ok || res.j.error) { thinking.textContent = res.j.error || form.dataset.error; return; }
+        thinking.innerHTML = res.j.html;                       // escaped on the server
+        if (res.j.links && res.j.links.length) {
+          var box = document.createElement('div'); box.className = 'ai-links';
+          res.j.links.forEach(function (l) {
+            if (typeof l.href !== 'string' || l.href.charAt(0) !== '/' || l.href.charAt(1) === '/') return;
+            var a = document.createElement('a'); a.className = 'btn sm'; a.href = l.href; a.textContent = l.label; box.appendChild(a);
+          });
+          thinking.appendChild(box);
+        }
+      })
+      .catch(function () { thinking.classList.remove('thinking'); thinking.textContent = form.dataset.error; })
+      .then(function () { busy = false; update(); scroll(); text.focus(); });
+  });
+  fit(); update(); scroll();
+})();
