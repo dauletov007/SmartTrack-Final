@@ -736,6 +736,7 @@ def unlink(req:Request,other:int=Form(...),csrf_token:str=Form(...)):
         if u['role']=='student':c.execute('DELETE FROM parent_links WHERE student_id=%s AND parent_id=%s',(u['id'],other))
         elif u['role']=='parent':c.execute('DELETE FROM parent_links WHERE parent_id=%s AND student_id=%s',(u['id'],other))
         else:raise HTTPException(403)
+    req.session['academic_notice']=_('Disconnected.')
     return go('/profile#parents' if u['role']=='student' else '/profile#children')
 @app.get('/profile')
 def profile_page(req:Request):
@@ -758,23 +759,26 @@ def profile_page(req:Request):
 @app.post('/profile')
 def profile_save(req:Request,full_name:str=Form(...),university:str=Form(''),faculty:str=Form(''),major:str=Form(''),study_year:str=Form(''),department:str=Form(''),subjects:str=Form(''),position:str=Form(''),relationship:str=Form(''),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req)
-    if not 2<=len(full_name.strip())<=120: return go('/profile')
+    if not 2<=len(full_name.strip())<=120:
+        req.session['academic_error']=_('Full name must be 2 to 120 characters.');return go('/profile')
     vals=[v.strip()[:200] for v in (university,faculty,major,study_year,department,subjects,position,relationship)]
     with db() as c:
         c.execute('UPDATE users SET full_name=%s WHERE id=%s',(full_name.strip(),u['id']))
         c.execute('''INSERT INTO profiles(user_id,university,faculty,major,study_year,department,subjects,position,relationship)
         VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(user_id) DO UPDATE SET university=excluded.university,faculty=excluded.faculty,major=excluded.major,study_year=excluded.study_year,department=excluded.department,subjects=excluded.subjects,position=excluded.position,relationship=excluded.relationship''',(u['id'],*vals))
-    return go('/dashboard')
+    req.session['academic_notice']=_('Profile saved.')
+    return go('/profile')
 @app.post('/profile/password')
 def change_password(req:Request,old_password:str=Form(...),new_password:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req)
     if len(new_password)<8 or not pwd_valid(old_password,u['password_hash']):return view(req,'message',heading=_('Password unchanged'),message=_('Current password incorrect or new password too short.'),next_url='/profile')
     with db() as c:c.execute('UPDATE users SET password_hash=%s,session_version=session_version+1 WHERE id=%s',(pwd_hash(new_password),u['id']))
-    clear_session(req);return go('/login')
+    clear_session(req);req.session['academic_notice']=_('Password changed. Log in with your new password.');return go('/login')
 @app.post('/profile/email')
 def change_email_request(req:Request,new_email:str=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req);new_email=new_email.strip().lower()
-    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',new_email):return go('/profile')
+    if not re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',new_email):
+        req.session['academic_error']=_('Enter a valid email address.');return go('/profile#security')
     with db() as c:
         if c.execute('SELECT id FROM users WHERE email=%s',(new_email,)).fetchone():return view(req,'message',heading=_('Email unavailable'),message=_('Address already registered.'),next_url='/profile')
         code=issue_code(c,u['id'],'change_email');req.session['new_email']=new_email
@@ -791,7 +795,7 @@ def change_email(req:Request,code:str=Form(...),csrf_token:str=Form(...)):
         if not use_code(c,u['id'],'change_email',code):return view(req,'change_email',error=_('Invalid or expired code.'))
         if c.execute('SELECT id FROM users WHERE email=%s',(new_email,)).fetchone():return go('/profile')
         c.execute('UPDATE users SET email=%s WHERE id=%s',(new_email,u['id']))
-    req.session.pop('new_email',None);return go('/profile')
+    req.session.pop('new_email',None);req.session['academic_notice']=_('Email changed to {email}.',email=new_email);return go('/profile')
 @app.get('/forgot')
 def forgot_page(req:Request):return view(req,'forgot')
 @app.post('/forgot')
@@ -813,7 +817,7 @@ def reset(req:Request,email:str=Form(...),code:str=Form(...),password:str=Form(.
         u=c.execute('SELECT * FROM users WHERE email=%s',(email.lower().strip(),)).fetchone()
         if not u or len(password)<8 or not use_code(c,u['id'],'reset',code):return view(req,'reset',email=email,error=_('Invalid code or password (minimum 8 characters).'))
         c.execute('UPDATE users SET password_hash=%s,session_version=session_version+1 WHERE id=%s',(pwd_hash(password),u['id']))
-    clear_session(req);return go('/login')
+    clear_session(req);req.session['academic_notice']=_('Password changed. Log in with your new password.');return go('/login')
 @app.post('/admin/action')
 def admin_action(req:Request,target_id:int=Form(...),action:str=Form(...),role:str=Form(''),next:str=Form(''),csrf_token:str=Form(...)):
     guard(req,csrf_token);admin=require(req,'admin')

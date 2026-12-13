@@ -1697,5 +1697,11 @@
  "Where can I find my grades?": "Где посмотреть мои оценки?",
  "Which assessments have missing grades?": "В каких оценочных заданиях не хватает оценок?",
  "Which courses require my attention?": "Каким курсам нужно уделить внимание?",
- "Which students are at academic risk?": "У каких студентов есть академический риск?"
+ "Which students are at academic risk?": "У каких студентов есть академический риск?",
+ "Full name must be 2 to 120 characters.": "Полное имя должно содержать от 2 до 120 символов.",
+ "Profile saved.": "Профиль сохранён.",
+ "Enter a valid email address.": "Введите корректный адрес электронной почты.",
+ "Email changed to {email}.": "Адрес электронной почты изменён на {email}.",
+ "Disconnected.": "Связь удалена.",
+ "Password changed. Log in with your new password.": "Пароль изменён. Войдите с новым паролем."
 }
