@@ -1,5 +1,5 @@
 {# Weekly timetable grid (Schedule page). g = schedule.week_grid(). View only: no attendance actions here. #}
-{% import '_ui.html' as ui %}
+{% import '_ui.html' as ui with context %}
 {% macro link(base, params, extra) -%}{% set p = dict(params) %}{% for k, v in extra.items() %}{% set _ignored = p.update({k: v}) %}{% endfor %}{{ base }}?{% for k, v in p|dictsort if v %}{{ '&' if not loop.first }}{{ k|urlencode }}={{ v|string|urlencode }}{% endfor %}{%- endmacro %}
 
 {% macro nav(g, base, params) -%}

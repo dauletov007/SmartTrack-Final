@@ -15,13 +15,15 @@ def test_sidebar_navigation_is_role_aware_and_not_a_guide():
     shell=(Path(app.ROOT)/'templates'/'app.html').read_text()
     for path in ('/academic/admin','/academic/courses','/academic/groups','/academic/semesters','/academic/teachers',
                  '/academic/assessments','/admin/users','/admin/activity',              # admin
-                 '/academic/my-grade-history','/academic/my-group','/profile',           # student / shared
+                 '/academic/my-grade-history','/profile',                                # student / shared
                  '/academic/my-attendance','/academic/reports','/academic/teacher/compare'):
         assert path in shell,path
     # Teachers manage attendance, assessments and grades inside each course (My Courses), not from the sidebar.
     for path in ('/academic/teacher/assessments','/academic/teacher/gradebook','/academic/teacher/attendance'):
         assert path not in shell,path
     assert 'Setup guide' not in shell and 'Step 1' not in shell
+    # Stage 2: groups are assigned by administrators only, so students have no My Group page in the sidebar.
+    assert '/academic/my-group' not in shell
 
 
 def test_legacy_setup_is_protected():

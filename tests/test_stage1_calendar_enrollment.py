@@ -365,7 +365,10 @@ def test_student_without_group_can_be_enrolled_individually(clean):
     dee = make_user('dee@test.io', 'student', 'Dee Nogroup')
     ok(w.enroll(dee, w.math1))
     page = Session('dee@test.io').get('/academic').text
-    assert 'only individually enrolled courses are shown' in page and 'Mathematics' in page
+    # Stage 2 replaced the self-service "request to join" note with the administrator-managed wording; the
+    # individually enrolled course must still be listed.
+    assert 'No academic group assigned. Contact an administrator.' in page and 'Mathematics' in page
+    assert '/academic/my-group' not in page
     assert dee in roster_ids(w.math1)
 
 

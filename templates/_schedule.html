@@ -1,5 +1,5 @@
 {# Shared schedule blocks for teachers and students. Data comes from schedule.schedule_for(). #}
-{% import '_ui.html' as ui %}{% import '_perf.html' as pf %}
+{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
 {% macro classes(items, role) -%}
 <ul class="list sched">{% for x in items %}
   <li class="{{'is-cancelled' if x.status=='cancelled'}}">

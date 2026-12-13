@@ -1,5 +1,5 @@
 {# Shared US14–US19 blocks. All numbers come from performance.py records (no calculations in templates). #}
-{% import '_ui.html' as ui %}
+{% import '_ui.html' as ui with context %}
 
 {# r = a course result or a student record from performance.py. Pass/Fail only for final grades. #}
 {% macro result_badge(r) -%}
