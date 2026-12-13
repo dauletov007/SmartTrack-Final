@@ -143,6 +143,11 @@ def test_admin_keeps_controls_filters_and_switches_semesters(clean):
     assert cards(page) == 2 and 'IS-2401' in tt and 'IS-2402' in tt and 'Tom Teacher' in tt and 'Nora Teacher' in tt
     # Overlapping classes share the column side by side instead of hiding each other.
     assert len(re.findall(r'width:calc\(50\.0% - 4px\)', column(page, THIS_WEEK))) == 2
+    # QA audit: lanes keep a readable minimum width (the grid scrolls inside its card instead of squeezing classes
+    # into slivers); a day without overlaps keeps the ordinary minimum.
+    cols = re.search(r'class="tt" style="[^"]*grid-template-columns:58px([^"]*)"', page).group(1)
+    assert cols.split()[0] == 'minmax(184px,1fr)' and set(cols.split()[1:]) == {'minmax(88px,1fr)'}
+    assert '<div class="tt-scroll">' in page
     g1 = w.admin.get('/academic/schedule?group=%d' % w.g1).text
     assert 'A-101' in timetable(g1) and 'C-3' not in timetable(g1)
     nora = w.admin.get('/academic/schedule?teacher=%d' % w.nora).text

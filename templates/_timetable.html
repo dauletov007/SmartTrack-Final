@@ -30,13 +30,14 @@
 <section class="card tt-wrap" id="timetable">
   <div class="tt-head-row">{{ nav(g, base, params) }}</div>
   {% if not g.count %}<div class="card-body"><p class="muted small">{{ _('No classes this week.') }}</p></div>{% endif %}
-  <div class="tt" style="--days:{{g.days|length}};--hours:{{g.hours|length}}" aria-label="{{ _('Weekly timetable') }}">
+  {#- Overlapping classes share a day in lanes; each lane keeps a readable width and the grid scrolls inside the card. #}
+  <div class="tt-scroll"><div class="tt" style="--days:{{g.days|length}};--hours:{{g.hours|length}};grid-template-columns:58px{% for d in g.days %}{% set n = d['items']|map(attribute='lanes')|max if d['items'] else 1 %} minmax({{ n * 92 if n > 1 else 88 }}px,1fr){% endfor %}" aria-label="{{ _('Weekly timetable') }}">
     <div class="tt-corner"></div>
     {% for d in g.days %}<div class="tt-day {{'is-today' if d.is_today}}"><span class="tt-dname">{{ weekday_name(d.weekday, short=true) }}</span><span class="tt-ddate">{{ d.date|ldate('%d %b') }}</span>{% if d.is_today %}<span class="sr-only">{{ _('today') }}</span>{% endif %}</div>{% endfor %}
     <div class="tt-times">{% for m in g.hours %}<div class="tt-hour">{{ '%02d:%02d'|format(m // 60, m % 60) }}</div>{% endfor %}</div>
     {% for d in g.days %}<div class="tt-col {{'is-today' if d.is_today}}" data-date="{{d.date.isoformat()}}">
       {% for x in d['items'] %}{{ card(x, role) }}{% endfor %}</div>{% endfor %}
-  </div>
+  </div></div>
   <div class="tt-mobile">
     <nav class="tt-days" aria-label="{{ _('Day') }}">{% for d in g.days %}<a href="{{ link(base, params, {'week': g.week_start.isoformat(), 'day': d.date.isoformat()}) }}" class="{{'active' if d.date == g.day}} {{'is-today' if d.is_today}}" {% if d.date == g.day %}aria-current="date"{% endif %}><span>{{ weekday_name(d.weekday, short=true) }}</span><strong>{{ d.date.day }}</strong>{% if d['items'] %}<i class="dot" aria-hidden="true"></i>{% endif %}</a>{% endfor %}</nav>
     <div class="tt-daytitle">{{ g.day|ldate('%A, %d %B') }}</div>
