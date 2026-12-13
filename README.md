@@ -204,14 +204,21 @@ For a demo, run a **separate deployment with its own database** and set:
 | Variable | Value |
 |---|---|
 | `DEMO_MODE` | `1` (any other value, or unset, means off) |
-| `DEMO_LOGIN_EMAILS` | the emails of up to three existing demo accounts (Student, Teacher, Parent), comma separated |
+| `DEMO_LOGIN_EMAILS` | the emails of up to four existing demo accounts, comma separated |
+| `DEMO_ACCESS_EXPIRES` | when password-only access ends, with its UTC offset, e.g. `2026-12-14T23:59:59+05:00` |
 
-- Only those accounts sign in with their password alone; every other account, including every admin, still gets the emailed code.
-  Admin emails are ignored even if listed, and a list of more than three emails disables demo sign-in entirely.
+- Only those accounts sign in with their password alone; every other account still gets the emailed code. A list of more
+  than four emails, or an unreadable expiry, disables demo sign-in entirely.
+- At `DEMO_ACCESS_EXPIRES` password-only sign-in stops and sessions opened that way are signed out on their next request.
+- An administrator in the list gets password-only access only on a `.example` address, with `DEMO_ACCESS_EXPIRES` set, on a
+  demo database built by `demo_data.py` (it carries a marker table the main database never has). The real Main Admin
+  therefore always needs the code.
 - The password check, the 5-attempt lock and the blocked / unverified / unapproved-teacher checks still run first.
-- Groups, grades, attendance, parent links and permissions are unchanged.
 - The server logs a warning at start-up while demo mode is on. Never set `DEMO_MODE` on the main site, and never put account passwords
   in the repository, documentation or logs.
+
+For the Final Exam Commission (four accounts including a Demo Administrator, fictional data, automatic expiry), follow
+[docs/commission-demo.md](docs/commission-demo.md).
 
 ## Deployment (Render)
 
