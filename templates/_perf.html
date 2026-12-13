@@ -44,10 +44,10 @@
 </form>
 {%- endmacro %}
 
-{% macro grade_warnings(rec) -%}
+{% macro grade_warnings(rec, child_name=None) -%}
 {% if rec.grade_alerts %}<div class="warn-list" role="alert" aria-label="{{ _('Low performance warnings') }}">
-  {% for cr in rec.grade_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>{{ _('Low performance warning:') }} {{cr.offering.name}} ({{cr.offering.code}})</strong>
-    <span class="warn-meta">{% set teacher = cr.offering.teacher_name or _('your teacher') %}{{ _('Your final grade in this subject is below 60%. Review recent assessments and talk to {teacher}.', teacher=teacher) if cr.state=='final' else _('Your current (provisional) result in this subject is below 60%. Review recent assessments and talk to {teacher}.', teacher=teacher) }}</span></div>
+  {% for cr in rec.grade_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>{{ _('Low performance warning:') }}{% if child_name %} {{child_name}} —{% endif %} {{cr.offering.name}} ({{cr.offering.code}})</strong>
+    <span class="warn-meta">{% set teacher = cr.offering.teacher_name or (_('the course teacher') if child_name else _('your teacher')) %}{% if child_name %}{{ _('The final grade in this subject is below 60%. Review the recent assessments together and contact {teacher}.', teacher=teacher) if cr.state=='final' else _('The current (provisional) result in this subject is below 60%. Review the recent assessments together and contact {teacher}.', teacher=teacher) }}{% else %}{{ _('Your final grade in this subject is below 60%. Review recent assessments and talk to {teacher}.', teacher=teacher) if cr.state=='final' else _('Your current (provisional) result in this subject is below 60%. Review recent assessments and talk to {teacher}.', teacher=teacher) }}{% endif %}</span></div>
     <span class="warn-value">{{cr.average|pct}}</span></div>{% endfor %}
 </div>{% endif %}
 {%- endmacro %}

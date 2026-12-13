@@ -5,7 +5,7 @@
    performance.py / gpa.py; missing grades are shown as "—" or "Not graded", never as zero. #}
 {% macro academic(o, who, grades_url, attendance_url, child_name=None) %}
 {% set rec = o.perf %}{% set charts = dashboard_charts(rec) %}
-{{ pf.grade_warnings(rec) }}
+{{ pf.grade_warnings(rec, child_name) }}
 {{ pf.attendance_warnings(rec, child_name) }}
 <section class="stats" id="overview-stats">
   <div class="stat" id="gpa-semester"><span class="stat-label">{{ ui.icon('chart') }}{{ _('Semester GPA') }}</span><span class="stat-value">{{ _(o.gpa.semester.text) }}</span><span class="stat-note">{{ pf.gpa_note(o.gpa.semester) }}</span></div>
