@@ -1,4 +1,4 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}{% import '_attendance.html' as ar with context %}
 {% set o = offering %}
 {% set nav_active = 'courses' %}{% set page_title = o.subject_name %}
 {% set base = '/academic/offering/%d' % o.id %}
@@ -145,49 +145,64 @@
 </section>
 
 {% elif tab=='attendance' %}
-{% set can_mark = user.role=='teacher' and readonly_reason is none and not att.has_timetable %}
-{% if att.has_timetable %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">{{ _('Scheduled classes') }} <span class="count">{{att.classes|length}}</span></h2>
-  <span class="small muted">{{ _('Open a class to record attendance.') if user.role=='teacher' else _('Attendance is recorded by the assigned teacher.') }}</span></div>
-  {% if att.classes %}<div class="table-wrap"><table class="table fit"><thead><tr><th>{{ _('Date') }}</th><th>{{ _('Time') }}</th><th>{{ _('Room') }}</th><th>{{ _('Status') }}</th><th class="num">{{ _('Marked') }}</th><th class="num"><span class="sr-only">{{ _('Open') }}</span></th></tr></thead><tbody>
-  {% for x in att.classes|reverse %}<tr class="{{'muted' if x.status=='cancelled'}}"><td class="nowrap">{{x.session_date|ldate('%a %d %b %Y')}}</td><td>{{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}</td><td>{{x.room}}</td>
-    <td>{% if x.status=='cancelled' %}{{ ui.status('rejected',_('Cancelled')) }}{% elif x.session_date > att.today %}{{ ui.status('draft',_('Upcoming')) }}{% else %}{{ ui.status('approved',_('Held')) }}{% endif %}</td>
-    <td class="num">{{x.marked}} / {{students|length}}</td><td class="num"><a class="btn ghost sm" href="/academic/session/{{x.id}}">{{ _('Attendance') if user.role=='teacher' else _('View') }}</a></td></tr>{% endfor %}</tbody></table></div>
-  {% else %}{{ ui.empty(_('No dated classes yet'), '', 'calendar') }}{% endif %}</section>
-{% if att.sessions %}<div class="banner info">{{ ui.icon('info') }}<span>{{ _('Lessons below were recorded before the timetable was set; they stay as recorded.') }}</span></div>{% endif %}{% endif %}
-<div class="grid main-side">
-<section class="card" id="attendance-sheet">
-  <form class="toolbar" method="get" action="{{base}}"><input type="hidden" name="tab" value="attendance">
-    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">{{ _('Lesson date') }}</span><input type="date" name="date" value="{{att.date.isoformat()}}" min="{{att.min_date.isoformat()}}" max="{{att.max_date.isoformat() if att.max_date >= att.min_date else att.min_date.isoformat()}}" required></label>
-    <label class="field" style="flex-direction:row;align-items:center;gap:8px"><span class="label">{{ _('Lesson') }}</span><select name="lesson" class="input" style="width:auto">{% for n in range(1,9) %}<option value="{{n}}" {{'selected' if att.lesson==n}}>{{n}}</option>{% endfor %}</select></label>
-    <button class="btn sm">{{ _('Open') }}</button><span class="grow"></span>
-    {% if att.session %}<span class="badge ok">{{ _('Saved') }} {{att.session.updated_at|dt}}</span>{% else %}<span class="badge plain muted">{{ _('Not recorded yet') }}</span>{% endif %}
+{% set can_teach = user.role=='teacher' and readonly_reason is none %}
+{% if att.course %}{% set ca = att.course %}{% set cs = ca.selected %}
+{% set sel_url = base ~ '?tab=attendance' ~ ('&session=%d' % cs.id if cs else '') %}
+<section class="card mb-18" id="session-picker">
+  <form class="att-picker" method="get" action="{{base}}"><input type="hidden" name="tab" value="attendance">
+    <div class="field"><label for="ap-date">{{ _('Date') }}</label><input id="ap-date" class="input" type="date" name="date" value="{{ca.day.isoformat()}}" min="{{ca.min_date.isoformat()}}" max="{{ca.max_date.isoformat()}}" data-autosubmit data-att-nav></div>
+    <div class="field"><label for="ap-time">{{ _('Class time') }}</label><select id="ap-time" class="input" name="session" data-autosubmit data-att-nav {{'disabled' if not ca.day_classes}}>
+      {% for x in ca.day_classes %}<option value="{{x.id}}" {{'selected' if cs and cs.id==x.id}}>{{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}{{ ' · ' ~ _('Cancelled') if x.status=='cancelled' }}</option>{% else %}<option>{{ _('No class') }}</option>{% endfor %}</select></div>
+    <noscript><button class="btn sm">{{ _('Open') }}</button></noscript>
+    {% if cs %}<dl class="att-facts"><div><dt>{{ _('Room') }}</dt><dd>{{cs.room}}</dd></div><div><dt>{{ _('Class type') }}</dt><dd>{{ class_type_label(cs.class_type) }}</dd></div>
+      <div><dt>{{ _('Status') }}</dt><dd>{% if cs.status=='cancelled' %}{{ ui.status('rejected', _('Cancelled')) }}{% elif cs.session_date > ca.today %}{{ ui.status('draft', _('Upcoming')) }}{% elif cs.attendance_id %}{{ ui.status('approved', _('Recorded')) }}{% else %}{{ ui.status('pending', _('Not recorded yet')) }}{% endif %}{% if cs.original_date %} {{ ui.status('pending', _('Moved')) }}{% endif %}</dd></div></dl>{% endif %}
   </form>
-  {% if students or att.former %}
-  <form method="post" action="/academic/attendance" id="attendance-form">{{ ui.csrf_input() }}
-    <input type="hidden" name="offering_id" value="{{o.id}}"><input type="hidden" name="lesson_date" value="{{att.date.isoformat()}}"><input type="hidden" name="lesson_no" value="{{att.lesson}}">
-    <div class="table-wrap"><table class="table fit"><thead><tr><th>{{ _('Student') }}</th><th>{{ _('Status') }}</th><th class="hide-sm">{{ _('Last change') }}</th></tr></thead><tbody>
-    {% for s in students %}{% set r = att.records.get(s.id) %}{% set cur = r.status if r else 'present' %}
-      <tr><td class="strong">{{s.full_name}}{% if not r and att.session %}<span class="sub">{{ _('not marked in this lesson') }}</span>{% endif %}</td>
-      <td>{% if can_mark %}<input type="hidden" name="student_id" value="{{s.id}}"><div class="att-choice" role="radiogroup" aria-label="{{ _('Attendance for {name}', name=s.full_name) }}">
-        {% for v,l,c in [('present',_('Present'),'p'),('absent',_('Absent'),'a'),('excused',_('Excused'),'e')] %}<label><input type="radio" name="status-{{s.id}}" value="{{v}}" data-status-for="{{s.id}}" {{'checked' if cur==v}}><span class="{{c}}">{{l}}</span></label>{% endfor %}
-        </div>{% elif r %}{{ pf.att_badge(r.status) }}{% else %}<span class="muted">—</span>{% endif %}</td>
-      <td class="small muted hide-sm">{% if r %}{{r.updated_at|dt}}{% if r.changes %} {{ _('· edited') }} {{r.changes}}×{% endif %}{% endif %}</td></tr>
-    {% endfor %}
-    {% for f in att.former %}<tr class="muted"><td>{{f.full_name}}<span class="sub">{{ _('left the group · kept as recorded') }}</span></td><td>{{ pf.att_badge(f.status) }}</td><td class="hide-sm"></td></tr>{% endfor %}
-    </tbody></table></div>
-    {% if can_mark and students %}<div class="card-foot"><span>{{_('Saving again updates this lesson; it is never duplicated.') if att.session else _('New lessons start with everyone marked Present.')}}</span>
-      <div class="row"><input class="input sm" name="topic" maxlength="200" placeholder="{{ _('Topic (optional)') }}" value="{{att.session.topic if att.session else ''}}" style="width:200px">
-      <button class="btn primary">{{ ui.icon('check') }}{{_('Save changes') if att.session else _('Save Attendance')}}</button></div></div>{% endif %}
-  </form>
-  {% else %}{{ ui.empty(_('No students in {group}', group=o.group_code_snapshot), '', 'users') }}{% endif %}
+  {% if not cs %}<div class="banner info att-noclass">{{ ui.icon('info') }}<span>{{ _('No class today.') if ca.day == ca.today else _('No class on {date}.', date=ca.day|ldate('%a %d %b %Y')) }}
+    {% if ca.previous %}<a class="textlink" href="{{base}}?tab=attendance&session={{ca.previous.id}}">{{ _('Latest class: {date}', date=ca.previous.session_date|ldate('%a %d %b')) }}</a>{% endif %}
+    {% if ca.next %}<a class="textlink" href="{{base}}?tab=attendance&session={{ca.next.id}}">{{ _('Next class: {date}', date=ca.next.session_date|ldate('%a %d %b')) }}</a>{% endif %}</span></div>{% endif %}
 </section>
-<section class="card"><div class="card-head"><h2 class="card-title">{{ _('Recorded lessons') }} <span class="count">{{att.sessions|length}}</span></h2></div>
-  {% if att.sessions %}<ul class="list">{% for ss in att.sessions %}<li class="{{'sel' if att.session and att.session.id==ss.id}}"><a class="item" href="{{base}}?tab=attendance&date={{ss.lesson_date.isoformat()}}&lesson={{ss.lesson_no}}">
-    <div class="grow"><div class="title">{{ss.lesson_date|ldate('%a %d %b %Y')}} · {{ _('lesson {n}', n=ss.lesson_no) }}</div><div class="desc">{{ _('{present} present · {absent} absent · {excused} excused', present=ss.present, absent=ss.absent, excused=ss.excused) }}{% if ss.topic %} · {{ss.topic}}{% endif %}</div></div>
-    <span class="meta">{{_('Edit') if can_mark else _('View')}} {{ ui.icon('chevron') }}</span></a></li>{% endfor %}</ul>
-  {% else %}{{ ui.empty(_('No lessons recorded'), _('Choose a date and save attendance to create the first lesson.'), 'calendar') }}{% endif %}
+{% if cs %}
+{% if ca.block %}<div class="banner">{{ ui.icon('lock') }}<span>{{ca.block}}</span></div>{% elif user.role=='admin' %}<div class="banner info">{{ ui.icon('info') }}<span>{{ _('Attendance is recorded by the assigned teacher.') }}</span></div>{% endif %}
+{% set can_edit = user.role=='teacher' and ca.block is none %}
+{{ ar.register(students, ca.records, ca.former, ca.counts, can_edit, att.edit and can_edit, '/academic/session/%d/attendance' % cs.id, {'return': 'course'},
+               sel_url ~ '&mode=edit#register', sel_url ~ '#register', false, o.group_code_snapshot) }}
+{% if ca.corrections %}<section class="card mb-18"><div class="card-head"><h2 class="card-title">{{ _('Corrections') }} <span class="count">{{ca.corrections|length}}</span></h2></div>
+  <ul class="list">{% for h in ca.corrections %}<li><span class="dot-icon">{{ ui.icon('history') }}</span><div class="grow"><div class="title">{{h.student_name}}: {{ _c('attendance', h.old_status|capitalize) }} → {{ _c('attendance', h.new_status|capitalize) }}</div><div class="desc">{{h.editor_name or '—'}}</div></div><span class="meta">{{h.edited_at|dt}}</span></li>{% endfor %}</ul></section>{% endif %}
+{% endif %}
+<div class="att-lists">
+<section class="card" id="attendance-history"><div class="card-head"><h2 class="card-title">{{ _('Attendance history') }} <span class="count">{{ca.held|length}}</span></h2></div>
+  {% if ca.held or ca.legacy %}<ul class="list att-hist">{% for x in ca.held %}<li class="{{'sel' if cs and cs.id==x.id}} {{'is-cancelled' if x.status=='cancelled'}}"><a class="item" href="{{base}}?tab=attendance&session={{x.id}}" data-att-nav>
+    <div class="grow"><div class="title">{{x.session_date|ldate('%a %d %b %Y')}} · {{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}</div>
+      <div class="desc">{% if x.status=='cancelled' %}{{ _('Cancelled') }}{% elif x.attendance_id %}{{ _('{present} present · {absent} absent · {excused} excused', present=x.present, absent=x.absent, excused=x.excused) }}{% else %}{{ _('Not recorded yet') }}{% endif %}</div></div>
+    <span class="meta">{{ ui.icon('chevron') }}</span></a></li>{% endfor %}
+  {% for ss in ca.legacy %}<li><a class="item" href="{{base}}?tab=attendance&date={{ss.lesson_date.isoformat()}}&lesson={{ss.lesson_no}}">
+    <div class="grow"><div class="title">{{ss.lesson_date|ldate('%a %d %b %Y')}} · {{ _('lesson {n}', n=ss.lesson_no) }}</div><div class="desc">{{ _('Recorded before the timetable') }} · {{ _('{present} present · {absent} absent · {excused} excused', present=ss.present, absent=ss.absent, excused=ss.excused) }}</div></div><span class="meta">{{ ui.icon('chevron') }}</span></a></li>{% endfor %}</ul>
+  {% else %}{{ ui.empty(_('No classes held yet'), '', 'history') }}{% endif %}
+</section>
+<section class="card" id="upcoming-classes"><div class="card-head"><h2 class="card-title">{{ _('Upcoming classes') }} <span class="count">{{ca.upcoming|length}}</span></h2></div>
+  {% if ca.upcoming %}<ul class="list">{% for x in ca.upcoming[:6] %}<li class="{{'is-cancelled' if x.status=='cancelled'}}"><div class="grow"><div class="title">{{x.session_date|ldate('%a %d %b %Y')}} · {{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}</div><div class="desc">{{ _('Room {room}', room=x.room) }} · {{ class_type_label(x.class_type) }}{% if x.status=='cancelled' %} · {{ _('Cancelled') }}{% endif %}</div></div></li>{% endfor %}</ul>
+  {% else %}{{ ui.empty(_('No upcoming classes'), '', 'calendar') }}{% endif %}
 </section>
 </div>
+{% else %}
+{# Courses without a timetable, and lessons recorded before the timetable: the date-based sheet. #}
+{% if att.legacy_view %}<div class="banner info">{{ ui.icon('info') }}<span>{{ _('This lesson was recorded before the timetable was set; it stays as recorded.') }} <a class="textlink" href="{{base}}?tab=attendance">{{ _('Back to scheduled classes') }}</a></span></div>{% endif %}
+{% set sheet_url = base ~ '?tab=attendance&date=' ~ att.date.isoformat() ~ '&lesson=' ~ att.lesson %}
+{% if not att.legacy_view %}<section class="card mb-18"><form class="att-picker" method="get" action="{{base}}"><input type="hidden" name="tab" value="attendance">
+  <div class="field"><label for="al-date">{{ _('Lesson date') }}</label><input id="al-date" class="input" type="date" name="date" value="{{att.date.isoformat()}}" min="{{att.min_date.isoformat()}}" max="{{att.max_date.isoformat() if att.max_date >= att.min_date else att.min_date.isoformat()}}" required></div>
+  <div class="field"><label for="al-lesson">{{ _('Lesson') }}</label><select id="al-lesson" name="lesson" class="input">{% for n in range(1,9) %}<option value="{{n}}" {{'selected' if att.lesson==n}}>{{n}}</option>{% endfor %}</select></div>
+  <button class="btn sm">{{ _('Open') }}</button>
+  {% if att.session %}<span class="badge ok">{{ _('Saved') }} {{att.session.updated_at|dt}}</span>{% else %}<span class="badge plain muted">{{ _('Not recorded yet') }}</span>{% endif %}
+</form></section>{% endif %}
+{{ ar.register(students, att.records, att.former, att.counts, can_teach and (not att.has_timetable or att.session), att.edit and can_teach, '/academic/attendance',
+               {'offering_id': o.id, 'lesson_date': att.date.isoformat(), 'lesson_no': att.lesson, 'topic': att.session.topic if att.session else ''}, sheet_url ~ '&mode=edit#register', sheet_url ~ '#register', true, o.group_code_snapshot) }}
+{% if not att.legacy_view %}<section class="card"><div class="card-head"><h2 class="card-title">{{ _('Recorded lessons') }} <span class="count">{{att.sessions|length}}</span></h2></div>
+  {% if att.sessions %}<ul class="list">{% for ss in att.sessions %}<li class="{{'sel' if att.session and att.session.id==ss.id}}"><a class="item" href="{{base}}?tab=attendance&date={{ss.lesson_date.isoformat()}}&lesson={{ss.lesson_no}}">
+    <div class="grow"><div class="title">{{ss.lesson_date|ldate('%a %d %b %Y')}} · {{ _('lesson {n}', n=ss.lesson_no) }}</div><div class="desc">{{ _('{present} present · {absent} absent · {excused} excused', present=ss.present, absent=ss.absent, excused=ss.excused) }}{% if ss.topic %} · {{ss.topic}}{% endif %}</div></div>
+    <span class="meta">{{ ui.icon('chevron') }}</span></a></li>{% endfor %}</ul>
+  {% else %}{{ ui.empty(_('No lessons recorded'), _('Choose a date and save attendance to create the first lesson.'), 'calendar') }}{% endif %}
+</section>{% endif %}
+{% endif %}
 {% else %}
 {% if assessments %}
 <div class="between mb-18"><div class="segmented" role="tablist" aria-label="{{ _('Assessment') }}">

@@ -1,0 +1,47 @@
+{# Weekly timetable grid (Schedule page). g = schedule.week_grid(). View only: no attendance actions here. #}
+{% import '_ui.html' as ui %}
+{% macro link(base, params, extra) -%}{% set p = dict(params) %}{% for k, v in extra.items() %}{% set _ignored = p.update({k: v}) %}{% endfor %}{{ base }}?{% for k, v in p|dictsort if v %}{{ '&' if not loop.first }}{{ k|urlencode }}={{ v|string|urlencode }}{% endfor %}{%- endmacro %}
+
+{% macro nav(g, base, params) -%}
+<div class="tt-nav" role="group" aria-label="{{ _('Week') }}">
+  {% if g.prev %}<a class="btn sm" href="{{ link(base, params, {'week': g.prev.isoformat(), 'day': ''}) }}" aria-label="{{ _('Previous week') }}">{{ ui.icon('chevron-left') }}<span class="hide-sm">{{ _('Previous week') }}</span></a>
+  {% else %}<span class="btn sm" aria-disabled="true">{{ ui.icon('chevron-left') }}<span class="hide-sm">{{ _('Previous week') }}</span></span>{% endif %}
+  <a class="btn sm {{'primary' if not g.is_this_week}}" href="{{ link(base, params, {'week': '', 'day': ''}) }}">{{ _('Today') }}</a>
+  {% if g.next %}<a class="btn sm" href="{{ link(base, params, {'week': g.next.isoformat(), 'day': ''}) }}" aria-label="{{ _('Next week') }}"><span class="hide-sm">{{ _('Next week') }}</span>{{ ui.icon('chevron') }}</a>
+  {% else %}<span class="btn sm" aria-disabled="true"><span class="hide-sm">{{ _('Next week') }}</span>{{ ui.icon('chevron') }}</span>{% endif %}
+  <span class="tt-range"><strong>{{ g.week_start|ldate('%d %b') }} – {{ g.week_end|ldate('%d %b %Y') }}</strong>{% if g.week_no %}<span class="badge plain">{{ _('Week {n}', n=g.week_no) }}</span>{% endif %}</span>
+</div>
+{%- endmacro %}
+
+{% macro card(x, role, compact=false) -%}
+<article class="tt-card c{{x.color}} {{'is-cancelled' if x.status=='cancelled'}} {{'is-now' if x.ongoing}}"{% if not compact %} style="top:{{x.top}}%;height:{{x.height}}%;left:calc({{ 100 * x.lane / x.lanes }}% + 2px);width:calc({{ 100 / x.lanes }}% - 4px)"{% endif %}
+  title="{{x.code}} · {{x.subject_name}} · {{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}} · {{ _('Room {room}', room=x.room) }}">
+  <div class="tt-time">{{x.start_time|ldate('%H:%M')}}–{{x.end_time|ldate('%H:%M')}}{% if x.ongoing %} <span class="badge accent">{{ _('Now') }}</span>{% endif %}</div>
+  <div class="tt-code">{{x.code}}</div>
+  <div class="tt-name">{{x.subject_name}}</div>
+  <div class="tt-meta">{{ _('Room {room}', room=x.room) }} · {{ class_type_label(x.class_type) }}</div>
+  <div class="tt-meta">{% if role in ('teacher', 'admin') %}{{ _('Group {group}', group=x.group_code_snapshot) }}{% endif %}{% if role == 'admin' %} · {% endif %}{% if role != 'teacher' %}{{ x.teacher_name or _('Teacher not assigned') }}{% endif %}</div>
+  {% if x.status=='cancelled' %}<div class="tt-flag">{{ ui.status('rejected', _('Cancelled')) }}{% if x.cancel_reason %} <span class="small">{{x.cancel_reason}}</span>{% endif %}</div>
+  {% elif x.original_date %}<div class="tt-flag">{{ ui.status('pending', _('Moved')) }} <span class="small">{{ _('from {date}', date=x.original_date|ldate('%a %d %b')) }}</span></div>{% endif %}
+</article>
+{%- endmacro %}
+
+{% macro grid(g, role, base, params) -%}
+<section class="card tt-wrap" id="timetable">
+  <div class="tt-head-row">{{ nav(g, base, params) }}</div>
+  {% if not g.count %}<div class="card-body"><p class="muted small">{{ _('No classes this week.') }}</p></div>{% endif %}
+  <div class="tt" style="--days:{{g.days|length}};--hours:{{g.hours|length}}" aria-label="{{ _('Weekly timetable') }}">
+    <div class="tt-corner"></div>
+    {% for d in g.days %}<div class="tt-day {{'is-today' if d.is_today}}"><span class="tt-dname">{{ weekday_name(d.weekday, short=true) }}</span><span class="tt-ddate">{{ d.date|ldate('%d %b') }}</span>{% if d.is_today %}<span class="sr-only">{{ _('today') }}</span>{% endif %}</div>{% endfor %}
+    <div class="tt-times">{% for m in g.hours %}<div class="tt-hour">{{ '%02d:%02d'|format(m // 60, m % 60) }}</div>{% endfor %}</div>
+    {% for d in g.days %}<div class="tt-col {{'is-today' if d.is_today}}" data-date="{{d.date.isoformat()}}">
+      {% for x in d['items'] %}{{ card(x, role) }}{% endfor %}</div>{% endfor %}
+  </div>
+  <div class="tt-mobile">
+    <nav class="tt-days" aria-label="{{ _('Day') }}">{% for d in g.days %}<a href="{{ link(base, params, {'week': g.week_start.isoformat(), 'day': d.date.isoformat()}) }}" class="{{'active' if d.date == g.day}} {{'is-today' if d.is_today}}" {% if d.date == g.day %}aria-current="date"{% endif %}><span>{{ weekday_name(d.weekday, short=true) }}</span><strong>{{ d.date.day }}</strong>{% if d['items'] %}<i class="dot" aria-hidden="true"></i>{% endif %}</a>{% endfor %}</nav>
+    <div class="tt-daytitle">{{ g.day|ldate('%A, %d %B') }}</div>
+    {% if g.day_items %}<div class="tt-list">{% for x in g.day_items %}{{ card(x, role, true) }}{% endfor %}</div>
+    {% else %}<p class="muted small tt-none">{{ _('No classes') }}</p>{% endif %}
+  </div>
+</section>
+{%- endmacro %}

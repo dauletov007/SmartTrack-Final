@@ -1,13 +1,16 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_schedule.html' as sc %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_timetable.html' as tt with context %}
 {% set nav_active = 'schedule' %}{% set page_title = _('Schedule') %}
 {% block page %}
 <div class="page-head"><div><h1 class="page-title">{{ _('Schedule') }}</h1><p class="page-sub">{{ _("Weekly class slots per course. Dated classes are generated from the semester's teaching weeks.") }}</p></div></div>
 <form class="filters" method="get" action="/academic/schedule">
   <div class="field"><label for="sc-sem">{{ _('Semester') }}</label><select id="sc-sem" name="semester" class="input" data-autosubmit {{'disabled' if not semesters}}>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if sem and s.id==sem.id}}>{{s.label}}{{' (' ~ _c('semester','current') ~ ')' if s.is_current}}{{' – ' ~ _c('semester','closed') if s.status=='closed'}}</option>{% else %}<option>{{ _('No semesters') }}</option>{% endfor %}</select></div>
+  {% if sem %}<div class="field"><label for="sc-group">{{ _('Group') }}</label><select id="sc-group" name="group" class="input" data-autosubmit><option value="0">{{ _('All groups') }}</option>{% for g in groups %}<option value="{{g.id}}" {{'selected' if g.id == group}}>{{g.group_code}}</option>{% endfor %}</select></div>
+  <div class="field"><label for="sc-teacher">{{ _('Teacher') }}</label><select id="sc-teacher" name="teacher" class="input" data-autosubmit><option value="0">{{ _('All teachers') }}</option>{% for t in teachers %}<option value="{{t.id}}" {{'selected' if t.id == teacher}}>{{t.full_name}}</option>{% endfor %}</select></div>{% endif %}
   <noscript><button class="btn">{{ _('Show') }}</button></noscript>
 </form>
 {% if sem and not sem.teaching_weeks %}<div class="banner">{{ ui.icon('info') }}<span>{{ _('{semester} has no teaching weeks yet, so classes cannot be generated. Set them under', semester=sem.label) }} <a class="textlink" href="/academic/semesters">{{ _('Semesters → Edit') }}</a>.</span></div>{% endif %}
-<section class="card">
+{% if grid %}<div class="mb-18">{{ tt.grid(grid, 'admin', '/academic/schedule', {'semester': sem.id, 'group': group or '', 'teacher': teacher or ''}) }}</div>{% endif %}
+<section class="card" id="course-timetables"><div class="card-head"><h2 class="card-title">{{ _('Course timetables') }} <span class="count">{{rows|length}}</span></h2></div>
 {% if rows %}<div class="table-wrap"><table class="table">
   <thead><tr><th>{{ _('Course') }}</th><th>{{ _('Group') }}</th><th>{{ _('Teacher') }}</th><th class="num">{{ _('Students') }}</th><th class="num">{{ _('Slots') }}</th><th class="num">{{ _('Classes') }}</th><th class="num">{{ _('Scheduled') }}</th><th>{{ _('Absence') }}</th><th class="num"><span class="sr-only">{{ _('Actions') }}</span></th></tr></thead>
   <tbody>{% for r in rows %}<tr>
@@ -18,5 +21,4 @@
     <td><div class="actions"><a class="btn sm" href="/academic/schedule/{{r.id}}">{{ ui.icon('calendar') }}{{ _('Timetable') }}</a></div></td></tr>{% endfor %}</tbody></table></div>
 {% else %}{{ ui.empty(_('No courses in this semester'), _('Assign a subject to a group first, then build its timetable here.'), 'book', (_('Assign course'),'/academic/courses?assign=1')) }}{% endif %}
 </section>
-{% if table %}<div class="mt-18">{{ sc.timetable(table, 'admin', lang, class_types) }}</div>{% endif %}
 {% endblock %}

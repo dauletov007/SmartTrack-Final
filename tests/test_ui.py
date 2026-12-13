@@ -70,10 +70,10 @@ def world():
 
 START = {'admin': '/academic/admin', 'teacher': '/dashboard', 'student': '/dashboard', 'parent': '/dashboard'}
 SIDEBAR = {
-    'admin': ['Overview', 'Courses', 'Groups', 'Semesters', 'Schedule', 'Retakes', 'Teachers', 'Assessments', 'Reports', 'Users', 'Activity log'],
-    'teacher': ['Overview', 'My Courses', 'Schedule', 'Reports', 'Class Comparison', 'Profile'],
-    'student': ['Overview', 'My Courses', 'Schedule', 'Grades', 'Attendance', 'My Group', 'Profile'],
-    'parent': ['Overview', 'Child Performance', 'Schedule', 'Profile'],
+    'admin': ['Overview', 'Courses', 'Groups', 'Semesters', 'Schedule', 'Retakes', 'Teachers', 'Assessments', 'Reports', 'Users', 'Activity log', 'AI Assistant', 'Profile'],
+    'teacher': ['Overview', 'My Courses', 'Schedule', 'Reports', 'Class Comparison', 'AI Assistant', 'Profile'],
+    'student': ['Overview', 'My Courses', 'Schedule', 'Grades', 'Attendance', 'AI Assistant', 'Profile'],
+    'parent': ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile'],
 }
 
 
@@ -126,7 +126,7 @@ def test_every_form_posts_to_an_existing_route(world, role):
                        '/admin/activity', '/academic/offering/%d?tab=assessments' % world.offering],
              'teacher': ['/dashboard', '/academic', '/academic/offering/%d?tab=assessments' % world.offering,
                          '/academic/offering/%d?assessment=%d' % (world.offering, world.aid), '/profile'],
-             'student': ['/dashboard', '/academic/my-group', '/profile'],
+             'student': ['/dashboard', '/profile'],
              'parent': ['/dashboard', '/academic/parent/%d' % world.s1, '/profile']}[role]
     for page in pages:
         html = s.get(page).text
@@ -154,15 +154,23 @@ def test_dashboards_show_role_content(world):
     for text in ('Total students', 'Total teachers', 'Active courses', 'Academic groups', 'Current semester', 'Recent activity', 'Fall 2026'):
         assert text in a, text
     t = world.sessions['teacher'].get('/dashboard').text
-    for text in ('Assigned courses', 'Students', 'Incomplete grading structure', 'Recent grading activity', 'Mathematics'):
+    for text in ('Assigned courses', 'Students', 'Average performance', 'Students at risk', 'Performance by course',
+                 'Assessments with missing grades', 'Recent grading activity', 'Mathematics'):
         assert text in t, text
     s = world.sessions['student'].get('/dashboard').text
-    for text in ('Current semester', 'SE-2401', 'Enrolled courses', 'Latest grades', 'Midterm', 'Invite'):
+    for text in ('Current semester', 'Semester GPA', 'Cumulative GPA', 'Average grade', 'Active courses',
+                 'Course performance', 'Recent grades', 'Midterm'):
         assert text in s, text
-    assert '88' not in s.split('Latest grades')[1].split('</section>')[0]  # Bob's score never shown to Alice
+    for gone in ('Today', 'This week', 'AI study assistant', 'My Group'):      # schedule, AI and group moved off the Overview
+        assert gone not in s, gone
+    assert '88' not in s.split('Recent grades')[1].split('</section>')[0]  # Bob's score never shown to Alice
+    profile = world.sessions['student'].get('/profile').text
+    for text in ('SE-2401', 'Parent connections', 'Generate invitation code', 'Change password', 'Change email'):
+        assert text in profile, text
     p = world.sessions['parent'].get('/dashboard').text
-    for text in ('Alice Brown', 'SE-2401', 'Fall 2026', 'Midterm', 'Disconnect'):
+    for text in ('Alice Brown', 'SE-2401', 'Fall 2026', 'Midterm', 'Semester GPA'):
         assert text in p, text
+    assert 'Disconnect' in world.sessions['parent'].get('/profile').text
 
 
 def test_course_tabs_and_grade_edit_modal(world):

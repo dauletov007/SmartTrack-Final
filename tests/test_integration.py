@@ -219,14 +219,18 @@ def test_csv_and_excel_import():
 
 
 def test_join_requests_individual_and_bulk():
+    """Students can no longer send join requests; requests that already exist stay reviewable by the administrator."""
     w = World(with_course=False)
     a = w.admin
-    for e in ('f@test.io', 'g@test.io', 'h@test.io'):
-        make_user(e, 'student')
+    sids = [make_user(e, 'student') for e in ('f@test.io', 'g@test.io', 'h@test.io')]
     f, g, h = (Session(e) for e in ('f@test.io', 'g@test.io', 'h@test.io'))
     for s in (f, g, h):
-        assert 'Request sent' in s.submit('/academic/group/request', {'group_id': w.g1})[3]
-    assert 'pending' in f.submit('/academic/group/request', {'group_id': w.g2}, referer='/academic/join')[2]
+        r = s.post('/academic/group/request', {'group_id': w.g1})
+        assert r.status_code == 403 and 'assigned by an administrator' in r.text
+    assert not q('SELECT * FROM group_join_requests')                       # nothing was created by students
+    # Requests sent before the change are kept and handled by the administrator as before.
+    for sid in sids:
+        q('INSERT INTO group_join_requests(student_id,group_id,created_at) VALUES(%s,%s,%s) RETURNING id', (sid, w.g1, 1))
     reqs = ids('group_join_requests')
     # Individual rejection
     assert '1 request(s) rejected' in a.submit('/academic/group/requests/review', {'ids': reqs[0], 'decision': 'rejected'})[3]
@@ -237,8 +241,10 @@ def test_join_requests_individual_and_bulk():
     assert len(q('SELECT * FROM group_memberships WHERE group_id=%s AND until_at IS NULL', (w.g1,))) == 4
     # Re-processing is rejected clearly
     assert 'already processed' in a.submit('/academic/group/requests/review', {'ids': reqs[0], 'decision': 'approved'})[2]
-    # Student already in a group cannot request
-    assert 'already in a group' in g.submit('/academic/group/request', {'group_id': w.g2}, referer='/academic/join')[2]
+    # A student in a group cannot change it either; the group is shown in the profile.
+    assert g.post('/academic/group/request', {'group_id': w.g2}).status_code == 403
+    assert g.client.get('/academic/my-group', follow_redirects=False).headers['location'] == '/profile#academic'
+    assert q1('SELECT group_code FROM academic_groups WHERE id=%s', (w.g1,))['group_code'] in g.get('/profile').text
 
 
 # --------------------------------------------------------------------------- US10 course assignment
@@ -831,115 +837,3 @@ def test_migration_from_previous_schema_preserves_data(monkeypatch):
             c.execute("UPDATE assessments SET category='final', weight=40 WHERE title='Old exam'")
 
 
-def test_student_coach_uses_only_own_semester_data(monkeypatch):
-    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
-    monkeypatch.setenv('DEMO_MODE', '1')                       # Gemini free tier: demo students only
-    monkeypatch.setenv('DEMO_LOGIN_EMAILS', 'alice@test.io,bob@test.io')
-    monkeypatch.delenv('SMARTTRACK_AI_MODEL', raising=False)
-    world = World()
-    teacher = Session('john@test.io')
-    prefinal = world.approved_assessment(teacher, title='Private assessment title', weight='60')
-    world.approved_assessment(teacher, title='Final', category='final', weight='40')
-    assert teacher.submit('/academic/grades', {
-        'assessment_id': prefinal, 'student_id': [world.s1, world.s2], 'score': ['40', '92'],
-    })[3]
-
-    assert world.admin.submit('/academic/semester', {
-        'label': 'Spring 2027', 'start_date': '2027-01-10', 'end_date': '2027-05-30', 'activate': '1',
-    })[3]
-    other_semester = ids('semesters')[-1]
-    other_offering = world.assign(world.sub, world.g1, world.t1, semester=other_semester)
-    other_assessment = world.approved_assessment(teacher, offering=other_offering)
-    assert teacher.submit('/academic/grade', {
-        'assessment_id': other_assessment, 'student_id': world.s1, 'score': '80',
-    })[3]
-
-    student = Session('alice@test.io')
-    peer = Session('bob@test.io')
-    calls = []
-
-    def provider(url, *, headers, json, timeout):
-        calls.append(json)
-        assert url == 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent'
-        assert headers == {'x-goog-api-key': 'test-key'}
-        assert timeout > 0
-        return httpx.Response(200, request=httpx.Request('POST', url), json={
-            'candidates': [{'finishReason': 'STOP', 'content': {'role': 'model', 'parts': [
-                {'text': 'Курс 1: повторите материал. <script>test</script>'},
-            ]}}],
-        })
-
-    monkeypatch.setattr(httpx, 'post', provider)
-    assert 'What should I improve?' in student.get('/dashboard').text
-    assert 'What should I improve?' not in Session('parent@test.io').get('/dashboard').text
-    assert Session('parent@test.io').post('/dashboard').status_code == 403
-    assert TestClient(app.app).post('/dashboard', data={'csrf_token': 'x'}).status_code == 403
-    assert student.post('/dashboard', {'csrf_token': 'wrong'}).status_code == 403
-    assert not calls
-
-    student.get('/lang/ru')
-    posted = student.post(f'/dashboard?semester={world.sem}', {'student_id': world.s2})
-    assert posted.status_code == 303                                     # POST → 303 → GET
-    assert posted.headers['location'] == f'/dashboard?semester={world.sem}#student-coach'
-    response = student.get(posted.headers['location'])
-    assert response.status_code == 200
-    assert response.headers['Cache-Control'] == 'no-store'
-    assert 'Что мне улучшить?' in response.text
-    assert 'Курс 1 · Mathematics' in response.text
-    assert '&lt;script&gt;test&lt;/script&gt;' in response.text
-    assert '<script>test</script>' not in response.text
-
-    assert len(calls) == 1
-    assert 'Russian' in calls[0]['systemInstruction']['parts'][0]['text']
-    assert json.loads(calls[0]['contents'][0]['parts'][0]['text']) == [{
-        'course_number': 1,
-        'grade_percent': 40.0,
-        'grade_state': 'provisional',
-        'attendance': {'present': 0, 'absent': 0, 'excused': 0},
-        'low_grade': True,
-        'low_attendance': False,
-        'course_open': True,
-        'final_exam_percent_needed_to_pass': 65.0,
-    }]
-    limited = student.post('/dashboard')
-    assert limited.status_code == 303
-    page = student.get(limited.headers['location'])
-    assert page.status_code == 200 and 'Подождите минуту' in page.text
-    assert len(calls) == 1
-
-    def timeout(*args, **kwargs):
-        raise httpx.ReadTimeout('provider timed out')
-
-    monkeypatch.setattr(httpx, 'post', timeout)
-    failed = peer.post(f'/dashboard?semester={world.sem}')
-    assert failed.status_code == 303
-    failed = peer.get(failed.headers['location'])
-    assert failed.status_code == 200
-    assert 'The assistant is currently unavailable.' in failed.text
-    assert peer.get('/dashboard').status_code == 200
-
-
-def test_student_coach_without_records_or_api_key(monkeypatch):
-    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
-    make_user('student@test.io', 'student')
-    monkeypatch.setenv('DEMO_MODE', '1')
-    monkeypatch.setenv('DEMO_LOGIN_EMAILS', 'student@test.io')
-    student = Session('student@test.io')
-
-    def unexpected(*args, **kwargs):
-        pytest.fail('Provider must not be called')
-
-    monkeypatch.setattr(httpx, 'post', unexpected)
-    response = student.post('/dashboard')
-    assert response.status_code == 303
-    response = student.get(response.headers['location'])
-    assert response.status_code == 200
-    assert 'Advice is available once grades or attendance are recorded.' in response.text
-    assert 'What should I improve?' not in response.text
-
-    monkeypatch.delenv('GEMINI_API_KEY')
-    assert 'AI study assistant' not in student.get('/dashboard').text
-    response = student.post('/dashboard')
-    assert response.status_code == 303
-    response = student.get(response.headers['location'])
-    assert response.status_code == 200 and 'The assistant is currently unavailable.' in response.text

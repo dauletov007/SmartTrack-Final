@@ -73,6 +73,7 @@
       ok.className = 'btn ' + (f.hasAttribute('data-confirm-safe') ? 'primary' : 'danger-solid');
       pending = f; openDialog(d); return;
     }
+    if (e.defaultPrevented) return;   // another handler (e.g. the attendance confirmation) stopped this submit
     // Remember entered values so they survive a validation error round-trip.
     if (f.id && f.hasAttribute('data-persist')) {
       var data = {};
@@ -156,5 +157,92 @@
       }
     }
     var auto = document.querySelector('dialog[data-autoopen]'); if (auto) openDialog(auto);
+    // Attendance register (edit mode): warn before leaving with unsaved marks; confirm the summary before saving.
+    var af = document.querySelector('form[data-att-form]');
+    if (af) {
+      var dirty = false, leaving = false, dlg = af.querySelector('#att-confirm');
+      af.addEventListener('change', function () { dirty = true; });
+      window.addEventListener('beforeunload', function (e) { if (dirty && !leaving) { e.preventDefault(); e.returnValue = ''; } });
+      document.querySelectorAll('[data-att-cancel]').forEach(function (a) { a.addEventListener('click', function () { leaving = true; }); });
+      var counts = function () {
+        var k = { total: 0, present: 0, absent: 0, excused: 0, unmarked: 0 };
+        af.querySelectorAll('tr[data-student]').forEach(function (tr) {
+          k.total++; var c = tr.querySelector('input[type=radio]:checked'); if (c) k[c.value]++; else k.unmarked++;
+        });
+        return k;
+      };
+      af.addEventListener('submit', function (e) {
+        if (af.dataset.confirmed) { leaving = true; return; }
+        e.preventDefault();
+        var k = counts();
+        dlg.querySelectorAll('[data-k]').forEach(function (dd) { dd.textContent = k[dd.getAttribute('data-k')]; });
+        var missing = af.hasAttribute('data-require-all') && k.unmarked > 0;
+        dlg.querySelector('[data-unmarked-note]').hidden = !(k.unmarked > 0 && !missing);
+        dlg.querySelector('[data-missing-note]').hidden = !missing;
+        dlg.querySelector('[data-att-confirm]').disabled = missing || k.unmarked === k.total;
+        openDialog(dlg);
+      });
+      dlg.querySelector('[data-att-back]').addEventListener('click', function () { dlg.close(); });
+      dlg.querySelector('[data-att-confirm]').addEventListener('click', function () { af.dataset.confirmed = '1'; leaving = true; dlg.close(); af.requestSubmit ? af.requestSubmit() : af.submit(); });
+      document.querySelectorAll('[data-att-nav]').forEach(function (el) {
+        var guard = function (e) { if (dirty && !window.confirm(af.getAttribute('data-leave-msg'))) { e.preventDefault(); e.stopImmediatePropagation(); if (el.tagName !== 'A') el.form.reset(); } else leaving = true; };
+        el.addEventListener(el.tagName === 'A' ? 'click' : 'change', guard, true);
+      });
+    }
   });
+})();
+
+/* AI Assistant: fetch-based chat with a thinking indicator. Answers are rendered on the server (escaped HTML from
+   assistant.render) and links come from the server's allowlist; nothing here builds HTML from user text. */
+(function () {
+  var form = document.getElementById('ai-form');
+  if (!form) return;
+  var text = document.getElementById('ai-text'), log = document.getElementById('ai-log');
+  var send = form.querySelector('.ai-send'), empty = document.getElementById('ai-empty'), end = document.getElementById('chat-end');
+  var busy = false;
+  function fit() { text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight, 220) + 'px'; }
+  function update() { send.disabled = busy || !text.value.trim(); }
+  function scroll() { log.scrollTop = log.scrollHeight; }
+  function bubble(kind) {
+    var row = document.createElement('div'); row.className = 'ai-msg ' + kind;
+    var b = document.createElement('div'); b.className = 'ai-bubble'; row.appendChild(b);
+    log.insertBefore(row, end); if (empty) empty.hidden = true; return b;
+  }
+  text.addEventListener('input', function () { fit(); update(); });
+  text.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!send.disabled) form.requestSubmit(); }
+  });
+  document.querySelectorAll('[data-ai-suggest]').forEach(function (b) {
+    b.addEventListener('click', function () { text.value = b.textContent.trim(); fit(); update(); form.requestSubmit(); });
+  });
+  form.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = text.value.trim();
+    if (!msg || busy) return;
+    busy = true; update();
+    bubble('user').textContent = msg;
+    var thinking = bubble('bot'); thinking.classList.add('thinking');
+    thinking.innerHTML = '<span></span><span></span><span></span>';
+    thinking.setAttribute('aria-label', '…');
+    var data = new FormData(form);
+    text.value = ''; fit(); scroll();
+    fetch(form.action, { method: 'POST', body: data, headers: { 'Accept': 'application/json' }, credentials: 'same-origin' })
+      .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, j: j }; }); })
+      .then(function (res) {
+        thinking.classList.remove('thinking'); thinking.removeAttribute('aria-label');
+        if (!res.ok || res.j.error) { thinking.textContent = res.j.error || form.dataset.error; return; }
+        thinking.innerHTML = res.j.html;                       // escaped on the server
+        if (res.j.links && res.j.links.length) {
+          var box = document.createElement('div'); box.className = 'ai-links';
+          res.j.links.forEach(function (l) {
+            if (typeof l.href !== 'string' || l.href.charAt(0) !== '/' || l.href.charAt(1) === '/') return;
+            var a = document.createElement('a'); a.className = 'btn sm'; a.href = l.href; a.textContent = l.label; box.appendChild(a);
+          });
+          thinking.appendChild(box);
+        }
+      })
+      .catch(function () { thinking.classList.remove('thinking'); thinking.textContent = form.dataset.error; })
+      .then(function () { busy = false; update(); scroll(); text.focus(); });
+  });
+  fit(); update(); scroll();
 })();

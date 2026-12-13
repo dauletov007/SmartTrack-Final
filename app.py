@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request, Form, HTTPException
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from urllib.parse import urlencode, urlparse
-from fastapi.responses import RedirectResponse, HTMLResponse
+from fastapi.responses import RedirectResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -17,6 +17,7 @@ from psycopg import connect
 from psycopg.rows import dict_row
 
 import student_coach
+import assistant
 import i18n
 from http import HTTPStatus
 from i18n import gettext as _, ngettext as _n, pgettext as _c, N_
@@ -283,7 +284,9 @@ def audit(c,uid,action,target=None,details=''):
 @app.get('/')
 def home(req:Request):return view(req,'home')
 def clear_session(req):
-    """Sign out (or end a session after a password change) but keep the visitor's interface language."""
+    """Sign out (or end a session after a password change) but keep the visitor's interface language.
+    The user's temporary assistant conversation is deleted as well."""
+    assistant.drop_chat(req.session.get('assistant_chat'))
     language=req.session.get('lang');req.session.clear()
     if language in i18n.LANGUAGES:req.session['lang']=language
 
@@ -445,11 +448,21 @@ if os.getenv('DEMO_MODE','')=='1':logger.warning('DEMO_MODE is on: up to %d allo
 def demo_login_allowed(u):
     return u['role'] in DEMO_ROLES and u['email'].lower() in demo_accounts()
 
-def coach_key(u):
-    """Gemini API key for the student AI study assistant, or '' when the assistant is off for this user.
-    The assistant uses the Gemini free tier, which may use submitted content to improve Google products, so it only
-    runs for the allowlisted demo students of a demo deployment (fictional data), never for real student records."""
-    return student_coach.api_key() if u['role'] == 'student' and demo_login_allowed(u) else ''
+ASSISTANT_DEMO_MAX=10
+
+def assistant_ai_allowed(u):
+    """May this user's assistant questions go to Gemini (free tier)? Only on a demo deployment (DEMO_MODE=1) and only for
+    the allowlisted demo accounts with fictional data: DEMO_LOGIN_EMAILS (any demo login) or ASSISTANT_DEMO_EMAILS
+    (extra demo accounts of any role, e.g. a demo admin; this list does not change how anyone signs in).
+    Everyone else gets the local assistant (knowledge base and their own data), which never calls an external service."""
+    if os.getenv('DEMO_MODE','')!='1':return False
+    extra=frozenset(e.strip().lower() for e in os.getenv('ASSISTANT_DEMO_EMAILS','').split(',') if e.strip())
+    if len(extra)>ASSISTANT_DEMO_MAX:extra=frozenset()
+    email=u['email'].lower()
+    return email in demo_accounts() or email in extra
+
+def assistant_key(u):
+    return student_coach.api_key() if assistant_ai_allowed(u) else ''
 
 def pending_login(req):
     p=req.session.get('pending')
@@ -527,196 +540,133 @@ def login_code_resend(req:Request,csrf_token:str=Form(...)):
 @app.post('/logout')
 def logout(req:Request,csrf_token:str=Form(...)):
     guard(req,csrf_token);clear_session(req);return go('/')
-@app.post('/dashboard')
-def request_student_advice(req: Request, semester: int = 0, csrf_token: str = Form(...)):
-    """Student AI study assistant: POST → 303 → GET.
-
-    1. A short transaction checks the limit and stores a 'pending' reservation for this student and semester.
-    2. The provider is called with no database connection or transaction open.
-    3. A second short transaction finishes exactly this reservation (by id and student).
-    The result is kept on the server; the session cookie only holds the opaque request number and a status word.
-    Access denials and CSRF errors still answer 403 (require/guard raise before anything else)."""
-    u = require(req, 'student')
-    guard(req, csrf_token)
-    from academic import overview_data
-    key = coach_key(u)
-    with db() as c:
-        overview = overview_data(c, u, semester)
-        sem = overview.get('perf_semester')
-        semester_id = sem['id'] if sem else None
-        summaries, titles = student_coach.study_context(overview['perf'])
-        state, request_id = '', None
-        if not key:
-            state = 'unavailable'
-        elif not summaries:
-            state = 'empty'
-        else:
-            state, request_id = reserve_coach_request(c, u['id'], semester_id, titles)
-    # The transaction above is committed and its connection closed before the (slow) provider call.
-    if request_id:
-        try:
-            advice, outcome = student_coach.generate_advice(summaries, req.session.get('lang'), key), 'succeeded'
-        except student_coach.CoachUnavailable:
-            logger.warning('Student study advice provider unavailable')
-            advice, outcome = '', 'failed'
-        with db() as c:
-            finish_coach_request(c, request_id, u['id'], outcome, advice)
-        req.session['coach_request'] = request_id
-        req.session.pop('coach_state', None)
-    else:
-        req.session['coach_state'] = state
-    return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
-
-
-@app.post('/dashboard/chat')
-def student_coach_chat(req: Request, semester: int = 0, csrf_token: str = Form(...), question: str = Form('')):
-    """Chat with the student AI study assistant, in the same card and with the same rules as the advice button.
-
-    Same three steps as request_student_advice (reserve, call the provider with no transaction open, finish), so the
-    one-minute limit, the busy check and the demo-only access are shared. The question and the answer are stored in
-    the student's own request row for the selected semester; the cookie never holds them. A question that is not sent
-    (too long, limit, busy, unavailable) is shown again in the text field instead of being lost; a provider failure
-    keeps the question as the unanswered latest turn so the student can send it again."""
-    u = require(req, 'student')
-    guard(req, csrf_token)
-    from academic import overview_data
-    text = question.replace('\r\n', '\n').strip()
-    if not text or len(text) > student_coach.QUESTION_MAX_CHARS:
-        return render_dashboard(req, u, semester, coach_state='question', chat_draft=text)
-    key = coach_key(u)
-    with db() as c:
-        overview = overview_data(c, u, semester)
-        sem = overview.get('perf_semester')
-        semester_id = sem['id'] if sem else None
-        summaries, titles = student_coach.study_context(overview['perf'])
-        state, request_id, history = '', None, []
-        if not key:
-            state = 'unavailable'
-        elif not summaries:
-            state = 'empty'
-        else:
-            history = coach_chat_history(coach_chat_turns(c, u['id'], semester_id))
-            state, request_id = reserve_coach_request(c, u['id'], semester_id, titles, text)
-    if not request_id:
-        return render_dashboard(req, u, semester, coach_state=state, chat_draft=text)
-    # The transaction above is committed and its connection closed before the (slow) provider call.
-    try:
-        answer, outcome = student_coach.chat_reply(summaries, titles, history, text, req.session.get('lang'), key), 'succeeded'
-    except student_coach.CoachUnavailable:
-        logger.warning('Student study chat provider unavailable')
-        answer, outcome = '', 'failed'
-    with db() as c:
-        finish_coach_request(c, request_id, u['id'], outcome, answer)
-    if outcome == 'failed':
-        req.session['coach_state'] = 'unavailable'
-    else:
-        req.session.pop('coach_state', None)
-    return go('/dashboard' + ('?semester=%d' % semester_id if semester_id else '') + '#student-coach')
-
-
 @app.get('/dashboard')
-def dashboard(req:Request,semester:int=0):
+def dashboard(req:Request,semester:int=0,child:int=0):
+    """The Overview page: academic performance only (no schedule, no AI card)."""
     u=require(req)
-    return render_dashboard(req,u,semester)
-
-
-def render_dashboard(req, u, semester, coach_state='', chat_draft=''):
-    """The Overview page. coach_state / chat_draft are set when a chat question was not sent (shown, not lost)."""
     if u['role']=='admin':return go('/academic/admin')
     from academic import overview_data
     with db() as c:
         p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
-        overview=overview_data(c,u,semester)
-        links=[];invites=[];stats={};users=[];events=[]
-        if u['role']=='student':
-            links=c.execute('SELECT u.id,u.full_name,u.email FROM parent_links l JOIN users u ON u.id=l.parent_id WHERE l.student_id=%s',(u['id'],)).fetchall()
-            invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
-        if u['role']=='parent':links=c.execute('SELECT u.id,u.full_name,u.email,p.university FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id WHERE l.parent_id=%s',(u['id'],)).fetchall()
-        key = coach_key(u)
-        advice, titles, chat_turns, chat_titles = '', [], [], []
-        if u['role'] == 'student':
-            coach_state = req.session.pop('coach_state', '') if not coach_state else coach_state
-            sem = overview.get('perf_semester')
-            result = coach_result(c, req.session.get('coach_request'), u['id'], sem['id'] if sem else None)
-            if result and result['status'] == 'succeeded':
-                advice, titles = result['advice'], json.loads(result['titles'] or '[]')
-            elif result and result['status'] == 'failed' and not coach_state:
-                coach_state = 'unavailable'
-            if key:
-                chat_turns = coach_chat_turns(c, u['id'], sem['id'] if sem else None)
-                answered = [t for t in chat_turns if t['status'] == 'succeeded']
-                chat_titles = json.loads(answered[-1]['titles'] or '[]') if answered else []
-                if not chat_draft and chat_turns and chat_turns[-1]['status'] == 'failed':
-                    chat_draft = chat_turns[-1]['question']     # the unanswered question, ready to send again
-    response = view(req,'dashboard',page_title=_('Overview'),profile=p,links=links,invites=invites,
-                    stats=stats,users=users,events=events,coach_enabled=bool(key),
-                    coach_advice=advice,coach_titles=titles,coach_state=coach_state,
-                    chat_turns=chat_turns,chat_titles=chat_titles,chat_draft=chat_draft,
-                    chat_max=student_coach.QUESTION_MAX_CHARS,**overview)
+        overview=overview_data(c,u,semester,child)
+    return view(req,'dashboard',page_title=_('Overview'),profile=p,**overview)
+
+
+def assistant_context(c, u, semester=0, child=0):
+    """The user's own authorised data for the assistant, the placeholder names (kept local) and the page selectors.
+    ctx identifies the conversation context: a change of child or semester starts a new temporary chat."""
+    import academic
+    page = {'perf_semesters': [], 'perf_semester': None, 'children': [], 'child': None}
     if u['role'] == 'student':
-        response.headers['Cache-Control'] = 'no-store'
+        o = academic.student_overview(c, u['id'], semester)
+        data, names = assistant.student_data(o)
+        page.update(perf_semesters=o['perf_semesters'], perf_semester=o['perf_semester'])
+        ctx = ('student', o['perf_semester']['id'] if o['perf_semester'] else 0)
+    elif u['role'] == 'parent':
+        kids = c.execute('''SELECT u.id,u.full_name FROM parent_links l JOIN users u ON u.id=l.student_id
+            WHERE l.parent_id=%s AND u.role='student' ORDER BY u.full_name''', (u['id'],)).fetchall()
+        sel = next((k for k in kids if k['id'] == child), kids[0] if kids else None)     # linked children only
+        page.update(children=kids, child=sel)
+        if sel:
+            o = academic.student_overview(c, sel['id'], semester)
+            data, names = assistant.student_data(o)
+            page.update(perf_semesters=o['perf_semesters'], perf_semester=o['perf_semester'])
+            ctx = ('parent', sel['id'], o['perf_semester']['id'] if o['perf_semester'] else 0)
+        else:
+            data, names, ctx = None, {}, ('parent', 0, 0)
+    elif u['role'] == 'teacher':
+        data, names = assistant.teacher_data(academic.teacher_overview(c, u['id']))
+        ctx = ('teacher',)
+    else:
+        data, names = assistant.admin_data(c)
+        ctx = ('admin',)
+    return ctx, data, names, page
+
+
+def assistant_links(keys, u, ui_lang, child_id):
+    out = []
+    for k in dict.fromkeys(keys):
+        link = assistant.route_link(k, u['role'], ui_lang, child_id)
+        if link:
+            out.append({'label': link[0], 'href': link[1]})
+    return out[:3]
+
+
+def assistant_turns(turns):
+    return [dict(t, html=assistant.render(t['text'])) for t in turns]
+
+
+def chat_id(req):
+    cid = req.session.get('assistant_chat')
+    if not cid:
+        cid = req.session['assistant_chat'] = assistant.new_chat_id()
+    return cid
+
+
+@app.get('/assistant')
+def assistant_page(req: Request, semester: int = 0, child: int = 0):
+    """The AI Assistant for every role. Conversations are temporary (memory only) and private to the user and context."""
+    u = require(req)
+    with db() as c:
+        ctx, data, names, page = assistant_context(c, u, semester, child)
+    turns = assistant.get_chat(req.session.get('assistant_chat'), u['id'], ctx)
+    response = view(req, 'assistant', page_title=_('AI Assistant'), turns=assistant_turns(turns),
+                    suggestions=[_(q) for q in assistant.SUGGESTIONS[u['role']]], max_input=assistant.MAX_INPUT,
+                    ai_enabled=bool(assistant_key(u)), **page)
+    response.headers['Cache-Control'] = 'no-store'
     return response
 
 
-COACH_PENDING_SECONDS = 60      # an unfinished reservation older than this (crashed worker) no longer blocks
-COACH_RESULT_SECONDS = 30 * 60  # how long a finished result is shown on the dashboard
-COACH_KEEP_SECONDS = 24 * 3600  # older finished requests of the student are removed
+@app.post('/assistant/message')
+def assistant_message(req: Request, csrf_token: str = Form(...), message: str = Form(''), semester: int = 0, child: int = 0):
+    """Answer one message. Read-only: it only reads the user's own authorised data. Gemini is used for allowlisted demo
+    accounts only; otherwise, and whenever Gemini fails or a limit is reached, the local assistant answers."""
+    u = require(req)
+    guard(req, csrf_token)
+    text = message.replace('\r\n', '\n').strip()
+    wants_json = 'application/json' in req.headers.get('accept', '')
+    back = '/assistant' + ('?' + '&'.join(p for p in (('semester=%d' % semester) if semester else '', ('child=%d' % child) if child else '') if p) if (semester or child) else '')
+    if not text or len(text) > assistant.MAX_INPUT:
+        if wants_json:
+            return JSONResponse({'error': _('Enter a message of up to {n} characters.', n=assistant.MAX_INPUT)}, status_code=400)
+        return go(back)
+    ui_lang = req.session.get('lang') if req.session.get('lang') in i18n.LANGUAGES else 'en'
+    lang = assistant.detect_language(text)
+    with db() as c:
+        ctx, data, names, page = assistant_context(c, u, semester, child)
+    cid = chat_id(req)
+    history = assistant.get_chat(cid, u['id'], ctx)
+    child_id = page['child']['id'] if page['child'] else None
+    key = assistant_key(u)
+    answer, links, source = None, [], 'local'
+    if assistant.is_homework(text):
+        answer, links = assistant.REFUSAL[lang], []
+    elif key and data is not None and assistant.allow_ai_call(u['id']):
+        try:
+            answer, links = assistant.ask_gemini(key, u['role'], ui_lang, data, names, history, text)
+            source = 'ai'
+        except student_coach.CoachUnavailable:
+            logger.warning('Assistant provider unavailable; answered locally')      # no content is logged
+    if answer is None:
+        answer, links = assistant.local_answer(text, u['role'], lang, ui_lang, data, names)
+    link_items = assistant_links(links, u, ui_lang, child_id)
+    assistant.add_turns(cid, u['id'], ctx, {'role': 'user', 'text': text},
+                        {'role': 'assistant', 'text': answer, 'links': link_items, 'source': source})
+    if wants_json:
+        return JSONResponse({'html': str(assistant.render(answer)), 'links': link_items, 'source': source},
+                            headers={'Cache-Control': 'no-store'})
+    return go(back + '#chat-end')
 
 
-def reserve_coach_request(c, student_id, semester_id, titles, question=None):
-    """Return (state, request_id). state is '' with a new reservation, or 'busy' / 'cooldown'.
-
-    The advisory lock serialises parallel requests of the same student until this short transaction commits,
-    so a second request sees the first one's 'pending' row and is refused instead of calling the provider twice."""
-    c.execute('SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))', ('student_coach:%d' % student_id,))
-    t = now()
-    if c.execute("""SELECT 1 FROM student_coach_requests WHERE student_id=%s AND status='pending'
-            AND created_at>%s LIMIT 1""", (student_id, t - COACH_PENDING_SECONDS)).fetchone():
-        return 'busy', None
-    if c.execute("""SELECT 1 FROM student_coach_requests WHERE student_id=%s AND status='succeeded'
-            AND finished_at>%s LIMIT 1""", (student_id, t - student_coach.COOLDOWN_SECONDS)).fetchone():
-        return 'cooldown', None
-    c.execute('DELETE FROM student_coach_requests WHERE student_id=%s AND created_at<%s', (student_id, t - COACH_KEEP_SECONDS))
-    row = c.execute("""INSERT INTO student_coach_requests(student_id, semester_id, status, titles, question, created_at)
-        VALUES (%s, %s, 'pending', %s, %s, %s) RETURNING id""",
-                    (student_id, semester_id, json.dumps(titles), question, t)).fetchone()
-    return '', row['id']
-
-
-def finish_coach_request(c, request_id, student_id, outcome, advice):
-    """Finish only this student's own pending reservation. A failure does not start the one-minute limit."""
-    return c.execute("""UPDATE student_coach_requests SET status=%s, advice=%s, finished_at=%s
-        WHERE id=%s AND student_id=%s AND status='pending' RETURNING id""",
-                     (outcome, advice if outcome == 'succeeded' else '', now(), request_id, student_id)).fetchone()
-
-
-def coach_result(c, request_id, student_id, semester_id):
-    """The finished result of the student's last request, only for the same student and selected semester."""
-    if not request_id:
-        return None
-    return c.execute("""SELECT status, advice, titles FROM student_coach_requests
-        WHERE id=%s AND student_id=%s AND semester_id IS NOT DISTINCT FROM %s AND question IS NULL
-        AND status IN ('succeeded','failed') AND finished_at>%s""",
-                     (request_id, student_id, semester_id, now() - COACH_RESULT_SECONDS)).fetchone()
-
-
-COACH_CHAT_SHOWN = 20   # chat turns shown in the card (the newest ones)
-
-
-def coach_chat_turns(c, student_id, semester_id):
-    """This student's chat turns for the selected semester only, oldest first (kept for COACH_KEEP_SECONDS).
-    Answered turns are kept; an unanswered (failed or still pending) turn is shown only while it is the latest one,
-    so a retry of a failed question does not leave a duplicate behind."""
-    rows = c.execute("""SELECT id, status, question, advice, titles FROM student_coach_requests
-        WHERE student_id=%s AND semester_id IS NOT DISTINCT FROM %s AND question IS NOT NULL AND created_at>%s
-        ORDER BY id DESC LIMIT %s""", (student_id, semester_id, now() - COACH_KEEP_SECONDS, COACH_CHAT_SHOWN)).fetchall()
-    rows.reverse()
-    return [r for i, r in enumerate(rows) if r['status'] == 'succeeded' or i == len(rows) - 1]
-
-
-def coach_chat_history(turns):
-    """Earlier answered (question, answer) pairs for the model; chat_reply keeps only the most recent messages."""
-    return [(t['question'], t['advice']) for t in turns if t['status'] == 'succeeded']
+@app.post('/assistant/new')
+def assistant_new(req: Request, csrf_token: str = Form(...), semester: int = 0, child: int = 0):
+    """New Chat: forget the temporary conversation and start another one."""
+    require(req)
+    guard(req, csrf_token)
+    assistant.drop_chat(req.session.get('assistant_chat'))
+    req.session['assistant_chat'] = assistant.new_chat_id()
+    params = '&'.join(p for p in (('semester=%d' % semester) if semester else '', ('child=%d' % child) if child else '') if p)
+    return go('/assistant' + ('?' + params if params else ''))
 
 @app.get('/admin/users')
 def admin_users(req:Request,q:str='',role:str='',status:str=''):
@@ -758,7 +708,7 @@ def invite(req:Request,csrf_token:str=Form(...)):
 def revoke_invite(req:Request,id:int=Form(...),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req,'student')
     with db() as c:c.execute('UPDATE invites SET revoked=TRUE WHERE id=%s AND student_id=%s',(id,u['id']))
-    return go('/dashboard')
+    return go('/profile#parents')
 @app.post('/invite/accept')
 def accept_invitation(req: Request, invite_code: str = Form(''), csrf_token: str = Form(...)):
     guard(req, csrf_token)
@@ -776,7 +726,7 @@ def accept_invitation(req: Request, invite_code: str = Form(''), csrf_token: str
                 req.session['academic_notice'] = _('Student linked successfully.')
             else:
                 req.session['academic_notice'] = _('This student is already linked.')
-    return go('/dashboard')
+    return go('/profile#children')
 
 
 @app.post('/unlink')
@@ -786,12 +736,25 @@ def unlink(req:Request,other:int=Form(...),csrf_token:str=Form(...)):
         if u['role']=='student':c.execute('DELETE FROM parent_links WHERE student_id=%s AND parent_id=%s',(u['id'],other))
         elif u['role']=='parent':c.execute('DELETE FROM parent_links WHERE parent_id=%s AND student_id=%s',(u['id'],other))
         else:raise HTTPException(403)
-    return go('/dashboard')
+    return go('/profile#parents' if u['role']=='student' else '/profile#children')
 @app.get('/profile')
 def profile_page(req:Request):
     u=require(req)
-    with db() as c:p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
-    return view(req,'profile',profile=p)
+    from academic import current_group_row, current_semester_row
+    group=None;semester=None;links=[];invites=[]
+    with db() as c:
+        p=c.execute('SELECT * FROM profiles WHERE user_id=%s',(u['id'],)).fetchone()
+        if u['role']=='student':
+            group=current_group_row(c,u['id']);semester=current_semester_row(c)
+            links=c.execute('SELECT u.id,u.full_name,u.email,l.linked_at FROM parent_links l JOIN users u ON u.id=l.parent_id WHERE l.student_id=%s ORDER BY u.full_name',(u['id'],)).fetchall()
+            invites=c.execute('SELECT id,expires_at,used_by,revoked FROM invites WHERE student_id=%s ORDER BY id DESC LIMIT 10',(u['id'],)).fetchall()
+        elif u['role']=='parent':
+            links=c.execute('''SELECT u.id,u.full_name,u.email,p.university,l.linked_at,
+                (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
+                   WHERE m.student_id=u.id AND m.until_at IS NULL) group_code
+                FROM parent_links l JOIN users u ON u.id=l.student_id LEFT JOIN profiles p ON p.user_id=u.id
+                WHERE l.parent_id=%s AND u.role='student' ORDER BY u.full_name''',(u['id'],)).fetchall()
+    return view(req,'profile',profile=p,group=group,semester=semester,links=links,invites=invites)
 @app.post('/profile')
 def profile_save(req:Request,full_name:str=Form(...),university:str=Form(''),faculty:str=Form(''),major:str=Form(''),study_year:str=Form(''),department:str=Form(''),subjects:str=Form(''),position:str=Form(''),relationship:str=Form(''),csrf_token:str=Form(...)):
     guard(req,csrf_token);u=require(req)
@@ -932,6 +895,8 @@ install_schedule(app,db,view,require,guard,now,audit,go)
 from absence import install_absence
 install_absence(app,db,view,require,guard,now,audit,go)
 tpl.env.globals['dashboard_charts']=dashboard_charts
+from charts import bar_chart as _bar_chart
+tpl.env.globals['bar_chart']=_bar_chart
 
 def check_schema():
     """Warn loudly if `python3 app.py init-db` has not been run after upgrading."""

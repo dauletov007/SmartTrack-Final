@@ -230,23 +230,27 @@ session invalidation on password change, `COOKIE_SECURE=1` behind HTTPS.
 Commit `ce53efd` once published an OpenAI API key in `.env.example`. The file is clean again, but the key stays in the Git history,
 so that key must be revoked in the OpenAI dashboard and never reused. Keep all keys in `.env` or the host's secret settings.
 
-## Optional AI study assistant
+## AI Assistant
 
-The student Overview can show an AI study assistant (**AI study assistant → What should I improve?**). It uses the free tier
-of the Gemini API (model `gemini-3.5-flash-lite`; `SMARTTRACK_AI_MODEL` can name another model). Free-tier content may be used
-to improve Google products, so the assistant is **demo only**: it runs only on a demo deployment with fictional data, for the
-student accounts listed in `DEMO_LOGIN_EMAILS` while `DEMO_MODE=1`. Every other student sees no assistant, and nothing is sent.
+Every role (student, teacher, parent, administrator) has an **AI Assistant** page in the sidebar, above Profile. It answers
+questions about SmartTrack only: where things are, how to do something (numbered steps with a link to the page), and the
+user's own authorised data (grades, GPA, attendance, retake risk; a teacher's own courses; a parent's linked children;
+administrator statistics). It refuses homework, exam and general-knowledge questions, and it never changes anything.
+It answers in the language of the question (English, Russian or Kazakh).
 
-To enable it on the demo deployment, set `GEMINI_API_KEY` (a key from Google AI Studio on a project without billing) next to the
-[demo mode](#demo-mode) variables. It sends grade and attendance summaries for the selected semester with temporary course
-numbers, without names, email addresses, course titles or database IDs. One request per minute per student; answers are stored
-so a page reload never calls the API again.
+Without a Gemini key, or for any real account, answers come from SmartTrack itself: a built-in, role-aware help library and
+summaries of the user's own data. Nothing leaves the server.
 
-Below the button, the same card has a chat (**Send**): the student asks about the selected semester and can ask follow-ups.
-Each question (up to 500 characters) goes to Gemini with the same semester summary and the last three questions and answers;
-course titles the student types are replaced by course numbers. The conversation is stored for 24 hours for that student and
-semester only, and shares the one-minute limit with the button. If Gemini fails, the earlier conversation stays and the
-unanswered question is put back in the text field to send again. Run `python3 app.py init-db` once to add the chat column.
+Gemini (free tier, model `gemini-3.5-flash-lite`; `SMARTTRACK_AI_MODEL` can name another model) is used **only on a demo
+deployment with fictional data**, because free-tier content may be used to improve Google products: set `GEMINI_API_KEY`
+(a key from Google AI Studio on a project without billing) and `DEMO_MODE=1`. It then answers the accounts in
+`DEMO_LOGIN_EMAILS`, plus up to 10 more in `ASSISTANT_DEMO_EMAILS` (any role, e.g. a demo administrator). Course names and
+people's names are replaced by placeholders before sending; links in answers come only from a server-side list of real pages.
+If Gemini fails or a limit is reached, the built-in answers take over. Limits per user: `ASSISTANT_AI_PER_MINUTE` (default 6)
+and `ASSISTANT_AI_PER_DAY` (default 200).
+
+Conversations are temporary: kept in server memory for 30 minutes at most, separately for each user, child and semester, and
+cleared by **New Chat** or signing out. Questions and answers are not written to the database, logs or cookies.
 
 ## Upgrading an existing database
 
