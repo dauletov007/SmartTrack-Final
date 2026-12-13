@@ -1,8 +1,8 @@
-{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_schedule.html' as sc %}
+{% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_timetable.html' as tt with context %}
 {% set nav_active = 'schedule' %}{% set page_title = _('Schedule') %}
 {% block page %}
 <div class="page-head"><div><h1 class="page-title">{{ _('Schedule') }}</h1>
-  <p class="page-sub">{% if user.role == 'parent' and student %}{{ _('Timetable of {name}', name=student.full_name) }}{% elif user.role == 'teacher' %}{{ _('Your classes: subject, time, room and type.') }}{% else %}{{ _('Classes of your enrolled courses: subject, time, room and type.') }}{% endif %}</p></div></div>
+  {% if user.role == 'parent' and student %}<p class="page-sub">{{ _('Timetable of {name}', name=student.full_name) }}</p>{% endif %}</div></div>
 <form class="filters" method="get" action="/academic/my-schedule">
   {% if kids|length > 1 %}<div class="field"><label for="ms-child">{{ _('Child') }}</label><select id="ms-child" name="child" class="input" data-autosubmit>{% for k in kids %}<option value="{{k.id}}" {{'selected' if student and k.id == student.id}}>{{k.full_name}}</option>{% endfor %}</select></div>
   {% elif student %}<input type="hidden" name="child" value="{{student.id}}">{% endif %}
@@ -11,8 +11,6 @@
 </form>
 {% if not sem %}<section class="card">{{ ui.empty(_('No scheduled courses yet'), _('Your timetable appears once an administrator schedules your courses.'), 'calendar') }}</section>
 {% else %}
-{% if sem.is_current and user.role in ('teacher', 'student') %}<section class="card mb-18" id="today"><div class="card-head"><h2 class="card-title">{{ _('Today') }} <span class="count">{{table.today_items|length}}</span></h2><span class="small muted">{{table.today|ldate('%A, %d %B')}}</span></div>
-  {% if table.today_items %}{{ sc.classes(table.today_items, user.role) }}{% else %}{{ ui.empty(_('No classes today'), '', 'calendar') }}{% endif %}</section>{% endif %}
-{{ sc.timetable(table, user.role, lang, class_types) }}
+{{ tt.grid(grid, user.role, '/academic/my-schedule', {'semester': sem.id, 'child': student.id if student and kids|length > 1 else ''}) }}
 {% endif %}
 {% endblock %}

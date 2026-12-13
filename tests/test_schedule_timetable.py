@@ -1,28 +1,31 @@
-"""Schedule page: semester dropdown and the semester's regular timetable (each recurring class once, by weekday),
-date-specific changes and dated classes for attendance. PostgreSQL test database only; all data is fictional."""
+"""Schedule page: semester dropdown and a weekly time grid of the real dated classes (Monday first), with week
+navigation, cancelled and moved classes where they actually are, and no attendance actions. PostgreSQL test database
+only; all data is fictional."""
 import re
-from datetime import timedelta
+from datetime import date, time, timedelta
 
 import pytest
 
 import app
 import schedule as sch
 from helpers import Session, q, q1, ids
-from test_stage2_schedule import W, ok, TODAY, database, clean  # noqa: F401  (fixtures)
+from test_stage2_schedule import W, ok, TODAY, START, database, clean  # noqa: F401  (fixtures)
 
 PAST_START = sch.monday_of(TODAY) - timedelta(days=7 * 40)
-
-
-def slots(page):
-    return page.count('class="tt-slot"')
+THIS_WEEK = sch.monday_of(TODAY)
 
 
 def timetable(page):
-    return page.split('id="timetable"')[1].split('</section>')[0]
+    """The desktop grid (not the mobile day list)."""
+    return page.split('id="timetable"')[1].split('<div class="tt-mobile">')[0]
 
 
-def changes(page):
-    return page.split('id="changes"')[1].split('</section>')[0]
+def cards(page):
+    return timetable(page).count('<article class="tt-card')
+
+
+def column(page, d):
+    return timetable(page).split('data-date="%s"' % d.isoformat())[1].split('class="tt-col')[0]
 
 
 def selected_semester(page):
@@ -45,23 +48,45 @@ def past_semester(w):
     return sem, off
 
 
-def test_current_semester_is_default_and_each_recurring_class_is_shown_once(clean):
+def test_current_week_of_current_semester_is_default_and_classes_sit_in_their_day(clean):
     w = W()
-    ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101', 'lecture'))          # 15 dated classes
+    ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101', 'lecture'))
     ok(w.slot(w.math1, 2, '11:00', '12:00', 'A-102', 'practice', 1, 15, 'odd'))
     ok(w.slot(w.phys1, 0, '13:00', '14:00', 'B-1', 'lab'))
-    assert len(q('SELECT id FROM class_sessions')) > 15
     page = Session('ada@test.io').get('/academic/my-schedule').text
-    assert selected_semester(page) == str(w.sem) and 'Previous' not in page and 'This week' not in page
+    assert selected_semester(page) == str(w.sem)
+    week_no = (THIS_WEEK - START).days // 7 + 1
+    assert 'Week %d' % week_no in page and THIS_WEEK.strftime('%d %b') in page
+    expected = 3 if week_no % 2 else 2                                  # the odd-weeks class only in odd weeks
+    assert cards(page) == expected                                      # real dated classes of this week, no duplicates
+    monday = column(page, THIS_WEEK)
+    assert monday.index('09:00') < monday.index('13:00') and 'A-101' in monday and 'B-1' in monday
     tt = timetable(page)
-    assert slots(page) == 3                                               # one row per weekly slot, not per date
-    assert tt.index('Monday') < tt.index('Wednesday') and 'Tuesday' not in tt
-    monday = tt.split('Monday')[1].split('Wednesday')[0]
-    assert monday.index('09:00') < monday.index('13:00')
-    for text in ('Mathematics', 'MATH101', '09:00', '10:30', 'A-101', 'Lecture', 'Practice', 'Lab', 'B-1'):
+    for text in ('Mathematics', 'MATH101', '10:30', 'Lecture', 'Lab', 'Mon', 'Sat'):
         assert text in tt, text
-    for text in ('(odd)', '(even)', 'Odd weeks', 'Even weeks', 'Weeks 1'):   # no odd/even week labels
-        assert text not in tt, text
+    assert 'Sun' not in tt                                               # Sunday only when classes fall on it
+    assert 'tt-day is-today' in tt or TODAY.weekday() == 6               # today's column is highlighted
+    # Different durations give different heights; positions follow the real start time.
+    heights = re.findall(r'top:([\d.]+)%;height:([\d.]+)%', monday)
+    assert len(heights) == 2 and float(heights[0][1]) > float(heights[1][1])
+
+
+def test_week_navigation_stays_inside_the_semester(clean):
+    w = W()
+    ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))
+    s = Session('ada@test.io')
+    first = s.get('/academic/my-schedule?week=%s' % START.isoformat()).text
+    assert 'Week 1' in first and cards(first) == 1 and START.strftime('%d %b') in first
+    assert 'aria-disabled="true"><svg' in first                         # no previous week before the semester
+    nxt = re.search(r'href="([^"]*week=%s[^"]*)"' % (START + timedelta(days=7)).isoformat(), first)
+    assert nxt and 'Week 2' in s.get(nxt.group(1).replace('&amp;', '&')).text
+    # A week outside the semester falls back to the default week; Today returns to the current week.
+    out = s.get('/academic/my-schedule?week=1990-01-01').text
+    assert 'Week %d' % ((THIS_WEEK - START).days // 7 + 1) in out
+    assert 'href="/academic/my-schedule?semester=%d">Today' % w.sem in first
+    # Mobile day list: the chosen day and its classes in time order.
+    mobile = s.get('/academic/my-schedule?week=%s&day=%s' % (START.isoformat(), START.isoformat())).text.split('<div class="tt-mobile">')[1]
+    assert 'aria-current="date"' in mobile and 'A-101' in mobile
 
 
 def test_semester_dropdown_switches_the_timetable(clean):
@@ -71,17 +96,17 @@ def test_semester_dropdown_switches_the_timetable(clean):
     for who in ('ada@test.io', 'tom@test.io', 'pat@test.io'):
         s = Session(who)
         now = s.get('/academic/my-schedule').text
-        assert 'A-101' in now and 'P-9' not in now and selected_semester(now) == str(w.sem)
-        then = s.get('/academic/my-schedule?semester=%d' % past).text
-        assert selected_semester(then) == str(past) and 'P-9' in timetable(then) and 'Friday' in timetable(then)
-        assert 'A-101' not in timetable(then) and 'Spring Past' in then
-        assert 'id="today"' not in then                                   # Today only for the current semester
+        assert 'A-101' in timetable(now) and 'P-9' not in now and selected_semester(now) == str(w.sem)
+        then = s.get('/academic/my-schedule?semester=%d' % past).text   # a finished semester opens its last week
+        assert selected_semester(then) == str(past) and 'Spring Past' in then and 'A-101' not in timetable(then)
+        first = s.get('/academic/my-schedule?semester=%d&week=%s' % (past, PAST_START.isoformat())).text
+        assert 'P-9' in timetable(first) and 'Fri' in timetable(first)
     # A semester the viewer has no classes in is not offered and falls back to the current one.
     nora = Session('nora@test.io').get('/academic/my-schedule?semester=%d' % past).text
     assert selected_semester(nora) == str(w.sem) and 'Spring Past' not in nora
 
 
-def test_roles_see_only_their_own_classes(clean):
+def test_roles_see_only_their_own_classes_and_no_attendance_actions(clean):
     w = W()
     ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))                    # Tom, IS-2401 (Ada, Ben)
     ok(w.slot(w.math2, 1, '09:00', '10:30', 'C-3'))                      # Nora, IS-2402 (Cy)
@@ -90,35 +115,46 @@ def test_roles_see_only_their_own_classes(clean):
              'nora@test.io': (('C-3',), ('A-101', 'B-1')), 'cy@test.io': (('C-3',), ('A-101', 'B-1')),
              'pat@test.io': (('A-101', 'B-1'), ('C-3',)), 'sam@test.io': (('C-3',), ('A-101', 'B-1'))}
     for who, (seen, hidden) in cases.items():
-        tt = timetable(Session(who).get('/academic/my-schedule').text)
+        page = Session(who).get('/academic/my-schedule').text
+        tt = timetable(page)
         assert all(x in tt for x in seen) and not any(x in tt for x in hidden), who
+        # View only: no attendance buttons, counters or dated-class lists on the Schedule page.
+        for text in ('/academic/session/', 'marked', 'Dated classes', 'Take attendance', 'type="radio"'):
+            assert text not in page, (who, text)
+    tom = timetable(Session('tom@test.io').get('/academic/my-schedule').text)
+    assert 'Group IS-2401' in tom and 'Tom Teacher' not in tom               # teachers see the group
+    ada = timetable(Session('ada@test.io').get('/academic/my-schedule').text)
+    assert 'Tom Teacher' in ada and 'Ola Teacher' in ada                      # students see the teacher
     # A parent cannot pick another family's child: the request falls back to the linked child.
     pat = Session('pat@test.io').get('/academic/my-schedule?child=%d' % w.cy).text
     assert 'C-3' not in pat and 'Ada Student' in pat
-    # Teachers do not see other teachers' dated classes; students and parents get no attendance links.
-    for who in ('ada@test.io', 'pat@test.io'):
-        assert '/academic/session/' not in Session(who).get('/academic/my-schedule').text
     assert Session('nora@test.io').get('/academic/session/%d' % w.past_session(w.math1)['id']).status_code == 403
 
 
-def test_admin_keeps_controls_and_switches_semesters(clean):
+def test_admin_keeps_controls_filters_and_switches_semesters(clean):
     w = W()
     ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))
-    ok(w.slot(w.math2, 1, '14:00', '15:00', 'C-3'))
+    ok(w.slot(w.math2, 0, '09:30', '11:00', 'C-3'))                      # overlaps in time, other group and room
     past, off = past_semester(w)
     page = w.admin.get('/academic/schedule').text
     assert selected_semester(page) == str(w.sem)
     assert 'href="/academic/schedule/%d"' % w.math1 in page and 'Timetable' in page   # existing controls kept
     tt = timetable(page)
-    assert slots(page) == 2 and 'IS-2401' in tt and 'IS-2402' in tt and 'Tom Teacher' in tt and 'Nora Teacher' in tt
-    then = w.admin.get('/academic/schedule?semester=%d' % past).text
+    assert cards(page) == 2 and 'IS-2401' in tt and 'IS-2402' in tt and 'Tom Teacher' in tt and 'Nora Teacher' in tt
+    # Overlapping classes share the column side by side instead of hiding each other.
+    assert len(re.findall(r'width:calc\(50\.0% - 4px\)', column(page, THIS_WEEK))) == 2
+    g1 = w.admin.get('/academic/schedule?group=%d' % w.g1).text
+    assert 'A-101' in timetable(g1) and 'C-3' not in timetable(g1)
+    nora = w.admin.get('/academic/schedule?teacher=%d' % w.nora).text
+    assert 'C-3' in timetable(nora) and 'A-101' not in timetable(nora)
+    then = w.admin.get('/academic/schedule?semester=%d&week=%s' % (past, PAST_START.isoformat())).text
     assert 'P-9' in timetable(then) and 'A-101' not in timetable(then) and 'href="/academic/schedule/%d"' % off in then
     # The editor and its rules are unchanged: a conflicting slot is still refused.
     st, loc, error, notice = w.slot(w.math1, 0, '10:00', '11:00', 'A-101')
     assert error and 'overlaps' in error
 
 
-def test_cancelled_and_moved_classes_keep_their_actual_dates(clean):
+def test_cancelled_and_moved_classes_appear_where_they_actually_are(clean):
     w = W()
     ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))
     first, second = q('SELECT * FROM class_sessions WHERE offering_id=%s AND session_date>%s ORDER BY session_date LIMIT 2',
@@ -130,29 +166,49 @@ def test_cancelled_and_moved_classes_keep_their_actual_dates(clean):
                                                           'start_time': '14:00', 'end_time': '15:30', 'room': 'A-9'},
                       referer='/academic/schedule/%d' % w.math1))
     for who in ('ada@test.io', 'pat@test.io', 'tom@test.io', 'admin@test.io'):
-        page = (w.admin.get('/academic/schedule') if who == 'admin@test.io' else Session(who).get('/academic/my-schedule')).text
-        ch = changes(page)
-        assert 'Cancelled' in ch and 'holiday' in ch and first['session_date'].strftime('%a %d %b %Y') in ch, who
-        assert 'Moved' in ch and new_day.strftime('%a %d %b %Y') in ch and '14:00' in ch and 'A-9' in ch, who
-        assert 'moved from ' + second['session_date'].strftime('%a %d %b') in ch, who
-        assert slots(page) == 1, who                                      # the regular class is still listed once
+        base = '/academic/schedule' if who == 'admin@test.io' else '/academic/my-schedule'
+        s = w.admin if who == 'admin@test.io' else Session(who)
+        wk1 = s.get(base + '?week=%s' % first['session_date'].isoformat()).text
+        day = column(wk1, first['session_date'])
+        assert 'is-cancelled' in day and 'Cancelled' in day and 'holiday' in day and cards(wk1) == 1, who
+        wk2 = s.get(base + '?week=%s' % second['session_date'].isoformat()).text
+        assert 'A-101' not in column(wk2, second['session_date']), who      # not shown at its old date
+        moved = column(wk2, new_day)
+        assert 'Moved' in moved and '14:00' in moved and 'A-9' in moved, who
+        assert 'from ' + second['session_date'].strftime('%a %d %b') in moved and cards(wk2) == 1, who
 
 
-def test_teacher_picks_a_dated_class_and_records_attendance(clean):
+def test_teacher_records_attendance_from_the_course_not_the_schedule(clean):
     w = W()
     ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))
     tom = Session('tom@test.io')
-    page = tom.get('/academic/my-schedule').text
-    dated = [int(x) for x in re.findall(r'href="/academic/session/(\d+)"', timetable(page))]
-    assert sorted(dated) == ids('class_sessions', 'offering_id=%s', (w.math1,))   # every dated class is reachable
+    assert '/academic/session/' not in tom.get('/academic/my-schedule').text
     past = w.past_session(w.math1)
-    assert past['id'] in dated
+    course = tom.get('/academic/offering/%d?tab=attendance&session=%d' % (w.math1, past['id'])).text
+    assert 'Edit attendance' in course and 'id="attendance-history"' in course
     ok(w.mark(past['id'], {w.ada: 'absent', w.ben: 'present'}))
     assert q1('SELECT COUNT(*) n FROM attendance_records')['n'] == 2
-    page = tom.get('/academic/my-schedule').text
-    assert '2 / 2 marked' in page
-    back = tom.get('/academic/session/%d' % past['id']).text
-    assert 'href="/academic/my-schedule?semester=%d"' % w.sem in back
+    # The old class link still works and opens the class inside the course.
+    r = tom.client.get('/academic/session/%d' % past['id'], follow_redirects=False)
+    assert r.status_code == 303 and r.headers['location'] == '/academic/offering/%d?tab=attendance&session=%d#register' % (w.math1, past['id'])
+
+
+def test_grid_layout_unit():
+    items = [{'start_min': 540, 'end_min': 630}, {'start_min': 570, 'end_min': 660}, {'start_min': 660, 'end_min': 720}]
+    out = sch._lanes([dict(x) for x in items])
+    assert [(x['lane'], x['lanes']) for x in out] == [(0, 2), (1, 2), (0, 1)]
+    sem = {'start_date': date(2026, 9, 1), 'end_date': date(2026, 12, 20)}
+    assert sch.default_week(sem, date(2026, 8, 1)) == date(2026, 8, 31)
+    assert sch.default_week(sem, date(2027, 1, 10)) == date(2026, 12, 14)
+    assert sch.default_week(sem, date(2026, 10, 8)) == date(2026, 10, 5)
+    classes = [{'id': 1, 'session_date': date(2026, 10, 5), 'start_time': time(9), 'end_time': time(10), 'status': 'scheduled'},
+               {'id': 2, 'session_date': date(2026, 10, 5), 'start_time': time(12), 'end_time': time(13), 'status': 'scheduled'}]
+    today = date(2026, 10, 5)
+    assert sch.pick_class(classes, today=today, now_time=time(12, 30))['id'] == 2      # ongoing class
+    assert sch.pick_class(classes, today=today, now_time=time(11))['id'] == 1          # most recently started
+    assert sch.pick_class(classes, today=today, now_time=time(8))['id'] == 1           # first class of the day
+    assert sch.pick_class(classes, today=date(2026, 10, 6)) is None                    # no class today: nothing invented
+    assert sch.pick_class(classes, 2, today=date(2026, 10, 6))['id'] == 2
 
 
 def test_russian_labels(clean):
@@ -161,9 +217,10 @@ def test_russian_labels(clean):
     for who in ('ada@test.io', 'tom@test.io', 'pat@test.io'):
         s = Session(who)
         s.client.get('/lang/ru', headers={'referer': 'http://testserver/academic/my-schedule'})
-        page = s.get('/academic/my-schedule').text
-        for text in ('Расписание', 'Семестр', 'Понедельник', 'Лекция', 'Изменения в расписании'):
+        page = s.get('/academic/my-schedule?week=%s' % START.isoformat()).text
+        for text in ('Расписание', 'Семестр', 'Пн', 'Лекция', 'Предыдущая неделя', 'Следующая неделя', 'Неделя 1'):
             assert text in page, (who, text)
-    en = Session('ada@test.io').get('/academic/my-schedule').text
-    for text in ('Schedule', 'Semester', 'Monday', 'Lecture', 'Changes to the timetable'):
+        assert 'A-101' in page and 'MATH101' in page                     # stored values unchanged
+    en = Session('ada@test.io').get('/academic/my-schedule?week=%s' % START.isoformat()).text
+    for text in ('Schedule', 'Semester', 'Mon', 'Lecture', 'Previous week', 'Week 1'):
         assert text in en

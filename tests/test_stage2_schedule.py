@@ -422,10 +422,10 @@ def test_dashboards_show_today_first_then_the_week(clean):
             assert text in page, (email, text)
         for text in mustnot:
             assert text not in page, (email, text)
-    # Semester timetable page: today first, then each recurring class once (no week navigation).
+    # Schedule page: a weekly time grid with week navigation (Previous week / Today / Next week).
     ada = Session('ada@test.io')
     page = ada.get('/academic/my-schedule').text
-    assert 'Today' in page and 'Mathematics' in page and 'Physics' in page and 'Previous' not in page
+    assert 'Today' in page and 'Mathematics' in page and 'Physics' in page and 'Previous week' in page
     # Each parent sees only the linked child's classes; the admin is sent to the admin schedule.
     sam = Session('sam@test.io').get('/academic/my-schedule').text
     assert 'C-3' in sam and 'A-101' not in sam
@@ -480,8 +480,14 @@ def test_attendance_is_unmarked_until_saved_and_saving_is_idempotent(clean):
     ok(w.slot(w.math1, 0, '09:00', '10:30'))
     s = w.past_session(w.math1)
     tom = Session('tom@test.io')
-    page = tom.get('/academic/session/%d' % s['id']).text
-    assert page.count('not marked') == 2 and 'checked' not in page and 'Save attendance' in page
+    unmarked = 'badge plain muted">Not marked'
+    page = tom.get('/academic/session/%d' % s['id']).text                 # opens read-only in the course
+    assert page.count(unmarked) == 2 and 'type="radio"' not in page and 'Save attendance' not in page
+    assert 'Edit attendance' in page
+    edit = tom.get('/academic/offering/%d?tab=attendance&session=%d&mode=edit' % (w.math1, s['id'])).text
+    register = edit.split('id="register"')[1].split('</section>')[0]
+    assert register.count('type="radio"') == 6 and 'checked' not in register and 'Save attendance' in register
+    assert 'Mark all' not in edit and 'Reset' not in register                 # every student is marked individually
     assert q('SELECT * FROM attendance_sessions') == [] and q('SELECT * FROM attendance_records') == []
     # Saving with nothing chosen is refused; nothing is created.
     assert 'at least one student' in err(w.mark(s['id'], {w.ada: '', w.ben: ''}))
@@ -491,7 +497,7 @@ def test_attendance_is_unmarked_until_saved_and_saving_is_idempotent(clean):
     assert '1 new mark' in notice
     assert [(r['student_id'], r['status']) for r in q('SELECT * FROM attendance_records')] == [(w.ada, 'present')]
     page = tom.get('/academic/session/%d' % s['id']).text
-    assert page.count('not marked') == 1
+    assert page.count(unmarked) == 1
     # Same save again: no changes, no duplicates.
     assert 'No changes' in ok(w.mark(s['id'], {w.ada: 'present'}))[3]
     ok(w.mark(s['id'], {w.ada: 'present', w.ben: 'excused'}))
@@ -582,7 +588,7 @@ def test_timetable_course_takes_attendance_only_from_scheduled_classes(clean):
     assert 'timetable' in err(legacy((TODAY - timedelta(days=1)).isoformat()))
     assert 'updated' in ok(legacy(day))[3]
     page = tom.get('/academic/offering/%d?tab=attendance' % w.math1).text
-    assert 'Scheduled classes' in page and 'recorded before the timetable' in page and 'Save Attendance' not in page
+    assert 'Attendance history' in page and 'Recorded before the timetable' in page and 'Save Attendance' not in page
     # A scheduled class cannot be overwritten through the old route either.
     s = w.past_session(w.math1)
     ok(w.mark(s['id'], {w.ada: 'present'}))
@@ -644,7 +650,7 @@ def test_upgrade_from_stage1_schema_keeps_legacy_attendance_unlinked_and_readabl
     ada = Session('ada@test.io')
     assert 'Absent' in ada.get('/academic/offering/%d?tab=attendance' % off).text
     assert 'ALG1' in Session('pat@test.io').get('/academic/parent/%d?tab=attendance' % student).text
-    assert ada.get('/academic/my-schedule').status_code == 200 and 'No classes today' in ada.get('/academic/my-schedule').text
+    assert ada.get('/academic/my-schedule').status_code == 200 and 'No classes' in ada.get('/academic/my-schedule').text
     # Without a timetable the teacher's date-based sheet keeps working for legacy courses.
     tom = Session('tom@test.io')
     assert tom.submit('/academic/attendance', {'offering_id': off, 'lesson_date': lesson.isoformat(), 'lesson_no': 1,

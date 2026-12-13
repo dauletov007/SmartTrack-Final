@@ -484,6 +484,112 @@ def semester_timetable(c, u, semester_id, student_id=None, today=None):
             'today_items': [x for x in sessions if x['is_today']]}
 
 
+# ---------------------------------------------------------------------------
+# Weekly timetable grid (Schedule page): the actual dated classes of one week, placed by their real times
+# ---------------------------------------------------------------------------
+GRID_COLORS = 6
+
+
+def _lanes(items):
+    """Side-by-side lanes for overlapping classes of one day: each item gets `lane` and `lanes` (cluster width)."""
+    items = sorted(items, key=lambda x: (x['start_min'], x['end_min']))
+    cluster, ends, cluster_end = [], [], -1
+
+    def close():
+        for it in cluster:
+            it['lanes'] = len(ends)
+    for it in items:
+        if cluster and it['start_min'] >= cluster_end:
+            close()
+            cluster, ends = [], []
+        lane = next((i for i, e in enumerate(ends) if e <= it['start_min']), None)
+        if lane is None:
+            lane = len(ends)
+            ends.append(it['end_min'])
+        else:
+            ends[lane] = it['end_min']
+        it['lane'] = lane
+        cluster.append(it)
+        cluster_end = max(cluster_end, it['end_min'])
+    close()
+    return items
+
+
+def default_week(sem, today):
+    """Monday of the week to open: this week inside the semester, else its first (or last) week."""
+    if sem is None:
+        return monday_of(today)
+    if today < sem['start_date']:
+        return monday_of(sem['start_date'])
+    if sem['end_date'] and today > sem['end_date']:
+        return monday_of(sem['end_date'])
+    return monday_of(today)
+
+
+def parse_day(text):
+    try:
+        return date.fromisoformat(text) if text else None
+    except ValueError:
+        return None
+
+
+def week_grid(c, u, sem, week=None, student_id=None, group_id=0, teacher_id=0, day=None, today=None, now_time=None):
+    """One week (Monday first) of the real dated classes of semester `sem` that the viewer may see, laid out for a
+    time grid. Cancelled and moved classes appear where they actually are. Nothing is generated or stored here."""
+    today = today or date.today()
+    now_time = now_time or datetime.now().time()
+    sem_end = sem['end_date'] or (sem['start_date'] + timedelta(days=7 * (sem.get('teaching_weeks') or 1)))
+    in_sem = lambda m: m <= sem_end and m + timedelta(days=6) >= sem['start_date']
+    start = monday_of(week) if week else default_week(sem, today)
+    if not in_sem(start):
+        start = default_week(sem, today)
+    where, params = _scope(u, student_id)
+    params = dict(params, sem=sem['id'], a=start, b=start + timedelta(days=6))
+    if u['role'] == 'admin':
+        if group_id:
+            where += ' AND o.group_id=%(gid)s'
+            params['gid'] = group_id
+        if teacher_id:
+            where += ' AND o.teacher_id=%(tid)s'
+            params['tid'] = teacher_id
+    rows = c.execute('SELECT ' + SESSION_COLS + ', cs.cancel_reason, cs.original_date, cs.original_start, cs.original_end, '
+                     'o.subject_id' + SESSION_FROM + " WHERE o.semester_id=%(sem)s AND o.status='active' "
+                     'AND cs.session_date BETWEEN %(a)s AND %(b)s AND ' + where +
+                     ' ORDER BY cs.session_date, cs.start_time, sub.code, o.group_code_snapshot', params).fetchall()
+    first, last = 8 * 60, 18 * 60
+    for r in rows:
+        first = min(first, minutes_of(r['start_time']) // 60 * 60)
+        last = max(last, -(-minutes_of(r['end_time']) // 60) * 60)
+    span = last - first
+    items = []
+    for r in rows:
+        s, e = minutes_of(r['start_time']), minutes_of(r['end_time'])
+        items.append(dict(r, start_min=s, end_min=e, top=round((s - first) * 100.0 / span, 3),
+                          height=round(max(e - s, 20) * 100.0 / span, 3), color=r['subject_id'] % GRID_COLORS,
+                          ongoing=(r['status'] == 'scheduled' and r['session_date'] == today
+                                   and r['start_time'] <= now_time < r['end_time'])))
+    show = 7 if any(x['session_date'].weekday() == 6 for x in items) else 6
+    days = []
+    for i in range(show):
+        d = start + timedelta(days=i)
+        days.append({'date': d, 'weekday': i, 'is_today': d == today,
+                     'items': _lanes([x for x in items if x['session_date'] == d])})
+    end = start + timedelta(days=show - 1)
+    chosen = day if day and start <= day <= end else None
+    if chosen is None:
+        chosen = today if start <= today <= end else next((d['date'] for d in days if d['items']), start)
+    week_no = (start - monday_of(sem['start_date'])).days // 7 + 1
+    teaching = sem.get('teaching_weeks')
+    this_week = default_week(sem, today)
+    return {'week_start': start, 'week_end': end, 'days': days, 'count': len(items),
+            'hours': [first + 60 * i for i in range(span // 60)], 'first': first, 'span': span, 'today': today,
+            'day': chosen, 'day_items': next(d['items'] for d in days if d['date'] == chosen),
+            'week_no': week_no if teaching and 1 <= week_no <= teaching else None,
+            'prev': start - timedelta(days=7) if in_sem(start - timedelta(days=7)) else None,
+            'next': start + timedelta(days=7) if in_sem(start + timedelta(days=7)) else None,
+            'this_week': this_week, 'is_this_week': start == this_week}
+
+
 def entry_block(o, cs, today=None):
     """Why attendance cannot be recorded or corrected for this class right now, or None."""
     today = today or date.today()
@@ -498,8 +604,87 @@ def entry_block(o, cs, today=None):
 
 
 # ---------------------------------------------------------------------------
+# Course → Attendance tab: pick a scheduled class and show its register (read-only until "Edit attendance")
+# ---------------------------------------------------------------------------
+def sheet_records(c, attendance_session_id):
+    """Records of one attendance sheet by student id, with who changed them last and how often they were corrected."""
+    if not attendance_session_id:
+        return {}
+    return {r['student_id']: r for r in c.execute('''SELECT r.*, u.full_name, ub.full_name updated_by_name,
+            (SELECT COUNT(*) FROM attendance_revisions v WHERE v.record_id=r.id) changes
+        FROM attendance_records r JOIN users u ON u.id=r.student_id LEFT JOIN users ub ON ub.id=r.updated_by
+        WHERE r.session_id=%s''', (attendance_session_id,)).fetchall()}
+
+
+def summary(roster, records):
+    """Counts for the register: every roster student is Present, Absent, Excused or Not marked (never assumed)."""
+    out = {'total': len(roster), 'present': 0, 'absent': 0, 'excused': 0}
+    for s in roster:
+        r = records.get(s['id'])
+        if r and r['status'] in out:
+            out[r['status']] += 1
+    out['unmarked'] = out['total'] - out['present'] - out['absent'] - out['excused']
+    return out
+
+
+def pick_class(classes, session_id=0, day=None, today=None, now_time=None):
+    """The class to open: the requested one, else the first class on the requested day, else today's ongoing (or most
+    recently started, or first) class. None when nothing matches; no class is ever created here."""
+    today = today or date.today()
+    now_time = now_time or datetime.now().time()
+    if session_id:
+        hit = next((x for x in classes if x['id'] == session_id), None)
+        if hit and (not day or hit['session_date'] == day):
+            return hit
+    if day:
+        return next((x for x in classes if x['session_date'] == day), None)
+    todays = [x for x in classes if x['session_date'] == today and x['status'] == 'scheduled']
+    if not todays:
+        return None
+    ongoing = [x for x in todays if x['start_time'] <= now_time < x['end_time']]
+    started = [x for x in todays if x['start_time'] <= now_time]
+    return (ongoing or started[-1:] or todays)[0]
+
+
+def course_attendance(c, u, o, roster, session_id=0, day=None, today=None):
+    """Everything the course Attendance tab needs for a course with a timetable."""
+    today = today or date.today()
+    classes = c.execute('''SELECT cs.*, a.id attendance_id, a.updated_at att_updated_at,
+            (SELECT COUNT(*) FROM attendance_records r WHERE r.session_id=a.id) marked,
+            (SELECT COUNT(*) FROM attendance_records r WHERE r.session_id=a.id AND r.status='present') present,
+            (SELECT COUNT(*) FROM attendance_records r WHERE r.session_id=a.id AND r.status='absent') absent,
+            (SELECT COUNT(*) FROM attendance_records r WHERE r.session_id=a.id AND r.status='excused') excused
+        FROM class_sessions cs LEFT JOIN attendance_sessions a ON a.class_session_id=cs.id
+        WHERE cs.offering_id=%s ORDER BY cs.session_date, cs.start_time''', (o['id'],)).fetchall()
+    selected = pick_class(classes, session_id, day, today)
+    shown_day = selected['session_date'] if selected else (day or today)
+    records = sheet_records(c, selected['attendance_id']) if selected else {}
+    listed = {s['id'] for s in roster}
+    history = c.execute('''SELECT v.old_status, v.new_status, v.edited_at, e.full_name editor_name, s.full_name student_name
+        FROM attendance_revisions v JOIN attendance_records r ON r.id=v.record_id JOIN users s ON s.id=r.student_id
+        LEFT JOIN users e ON e.id=v.editor_id WHERE r.session_id=%s ORDER BY v.id DESC''',
+                        (selected['attendance_id'],)).fetchall() if selected and selected['attendance_id'] else []
+    legacy = [x for x in perf.attendance_sessions(c, o['id']) if not x['class_session_id']]
+    return {'classes': classes, 'selected': selected, 'day': shown_day, 'today': today,
+            'day_classes': [x for x in classes if x['session_date'] == shown_day],
+            'held': [x for x in reversed(classes) if x['session_date'] <= today],
+            'upcoming': [x for x in classes if x['session_date'] > today],
+            'previous': next((x for x in reversed(classes) if x['session_date'] < today and x['status'] == 'scheduled'), None),
+            'next': next((x for x in classes if x['session_date'] > today and x['status'] == 'scheduled'), None),
+            'records': records, 'former': [r for r in records.values() if r['student_id'] not in listed],
+            'counts': summary(roster, records), 'corrections': history, 'legacy': legacy,
+            'block': entry_block(o, selected, today) if selected else None,
+            'min_date': classes[0]['session_date'] if classes else o['start_date'],
+            'max_date': classes[-1]['session_date'] if classes else o['end_date']}
+
+
+# ---------------------------------------------------------------------------
 # Routes
 # ---------------------------------------------------------------------------
+def course_attendance_url(offering_id, session_id):
+    return '/academic/offering/%d?tab=attendance&session=%d#register' % (offering_id, session_id)
+
+
 def install_schedule(app, db, view, require, guard, now, audit, go):
     def notice(req, text):
         req.session['academic_notice'] = text
@@ -518,7 +703,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
 
     # ------------------------------------------------------------ admin: overview
     @app.get('/academic/schedule')
-    def schedule_overview(req: Request, semester: int = 0):
+    def schedule_overview(req: Request, semester: int = 0, week: str = '', day: str = '', group: int = 0, teacher: int = 0):
         u = require(req, 'admin')
         with db() as c:
             semesters = c.execute('SELECT * FROM semesters ORDER BY (status=\'closed\'), start_date DESC, id DESC').fetchall()
@@ -534,9 +719,13 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                        WHERE cs.offering_id=o.id AND cs.status='scheduled') minutes
                     FROM course_offerings o JOIN subjects sub ON sub.id=o.subject_id LEFT JOIN users t ON t.id=o.teacher_id
                     WHERE o.semester_id=%s AND o.status='active' ORDER BY sub.code, o.group_code_snapshot''', (chosen['id'],)).fetchall()
-            table = semester_timetable(c, u, chosen['id']) if chosen else None
-        return view(req, 'schedule_overview', heading=_('Schedule'), semesters=semesters, sem=chosen, rows=rows, table=table,
-                    class_types=CLASS_TYPES)
+            grid = week_grid(c, u, chosen, parse_day(week), group_id=group, teacher_id=teacher, day=parse_day(day)) if chosen else None
+            groups = c.execute('''SELECT DISTINCT g.id, g.group_code FROM course_offerings o JOIN academic_groups g ON g.id=o.group_id
+                WHERE o.semester_id=%s AND o.status='active' ORDER BY g.group_code''', (chosen['id'],)).fetchall() if chosen else []
+            teachers = c.execute('''SELECT DISTINCT t.id, t.full_name FROM course_offerings o JOIN users t ON t.id=o.teacher_id
+                WHERE o.semester_id=%s AND o.status='active' ORDER BY t.full_name''', (chosen['id'],)).fetchall() if chosen else []
+        return view(req, 'schedule_overview', heading=_('Schedule'), semesters=semesters, sem=chosen, rows=rows, grid=grid,
+                    groups=groups, teachers=teachers, group=group, teacher=teacher)
 
     # ------------------------------------------------------------ admin: editor
     @app.get('/academic/schedule/{offering_id}')
@@ -791,10 +980,11 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
 
     # --------------------------------------------------- teacher / student: schedule
     @app.get('/academic/my-schedule')
-    def my_schedule(req: Request, semester: int = 0, child: int = 0):
+    def my_schedule(req: Request, semester: int = 0, child: int = 0, week: str = '', day: str = ''):
         u = require(req)
         if u['role'] == 'admin':
-            return go('/academic/schedule' + ('?semester=%d' % semester if semester else ''))
+            return go('/academic/schedule' + ('?' + urlencode({k: v for k, v in (('semester', semester), ('week', week)) if v})
+                                              if semester or week else ''))
         kids, student = [], None
         with db() as c:
             if u['role'] == 'parent':
@@ -807,9 +997,9 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                 student = next((k for k in kids if k['id'] == child), kids[0])
             semesters = timetable_semesters(c, u, student['id'] if student else None)
             sem = perf.pick_semester(c, semesters, semester)
-            table = semester_timetable(c, u, sem['id'], student['id'] if student else None) if sem else None
-        return view(req, 'my_schedule', heading=_('Schedule'), semesters=semesters, sem=sem, table=table, kids=kids,
-                    student=student, class_types=CLASS_TYPES)
+            grid = week_grid(c, u, sem, parse_day(week), student['id'] if student else None, day=parse_day(day)) if sem else None
+        return view(req, 'my_schedule', heading=_('Schedule'), semesters=semesters, sem=sem, grid=grid, kids=kids,
+                    student=student)
 
     # ------------------------------------------------- teacher: attendance of a class
     def session_context(c, cs):
@@ -834,18 +1024,8 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
             o, att, records = session_context(c, cs)
             if u['role'] == 'teacher' and o['teacher_id'] != u['id']:
                 raise HTTPException(403, _('Only the teacher assigned to this course can open its classes.'))
-            roster = perf.offering_roster(c, cs['offering_id'])
-            listed = {s['id'] for s in roster}
-            former = [r for r in records.values() if r['student_id'] not in listed]
-            history = c.execute('''SELECT v.old_status,v.new_status,v.edited_at,e.full_name editor_name,s.full_name student_name
-                FROM attendance_revisions v JOIN attendance_records r ON r.id=v.record_id JOIN users s ON s.id=r.student_id
-                LEFT JOIN users e ON e.id=v.editor_id WHERE r.session_id=%s ORDER BY v.id DESC''',
-                                (att['id'],)).fetchall() if att else []
-        block = entry_block(o, cs)
-        return view(req, 'session_attendance', heading=_('Attendance'), cs=cs, offering=o, roster=roster, records=records,
-                    former=former, history=history, block=block, can_edit=u['role'] == 'teacher' and block is None,
-                    statuses=perf.ATTENDANCE_STATUSES, week=monday_of(cs['session_date']).isoformat(), day_label=fmt_day(cs['session_date']),
-                    type_label=CLASS_TYPES[cs['class_type']])
+        # The register lives in the course: My Courses → course → Attendance (read-only until "Edit attendance").
+        return go(course_attendance_url(cs['offering_id'], session_id))
 
     @app.post('/academic/session/{session_id}/attendance')
     async def save_session_attendance(req: Request, session_id: int):
@@ -855,7 +1035,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
         guard(req, str(form.get('csrf_token', '')))
         u = require(req, 'teacher')
         back = '/academic/session/%d' % session_id
-        marks = {}
+        marks, versions = {}, {}
         for key, value in form.multi_items():
             if key.startswith('status-'):
                 try:
@@ -867,6 +1047,11 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                     if value not in perf.ATTENDANCE_STATUSES:
                         raise FormError(400, _('Only Present, Absent or Excused are allowed.'), back)
                     marks[sid] = value
+            elif key.startswith('ver-'):
+                try:
+                    versions[int(key[4:])] = int(value)
+                except ValueError:
+                    raise FormError(400, _('The form is incomplete. Reload the page and try again.'), back)
         t = now()
         with db() as c:
             cs = c.execute('SELECT * FROM class_sessions WHERE id=%s FOR UPDATE', (session_id,)).fetchone()
@@ -875,6 +1060,7 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
             o = load_offering(c, cs['offering_id'], lock=True)
             if o['teacher_id'] != u['id']:
                 raise HTTPException(403, _('Only the teacher assigned to this course can record attendance.'))
+            back = course_attendance_url(cs['offering_id'], session_id)
             block = entry_block(o, cs)
             if block:
                 raise FormError(409, _(block), back)
@@ -893,6 +1079,13 @@ def install_schedule(app, db, view, require, guard, now, audit, go):
                     updated_by,updated_at,class_session_id) VALUES(%s,%s,%s,'',%s,%s,%s,%s,%s) RETURNING id''',
                                 (cs['offering_id'], cs['session_date'], no, u['id'], t, u['id'], t, session_id)).fetchone()
             created = changed = 0
+            # Someone else saved this register after the form was opened: do not overwrite their marks.
+            if versions:
+                current = {r['student_id']: r['version'] for r in c.execute(
+                    'SELECT student_id, version FROM attendance_records WHERE session_id=%s FOR UPDATE', (att['id'],)).fetchall()}
+                if any(current.get(sid, 0) != ver for sid, ver in versions.items()):
+                    raise FormError(409, _('This attendance was changed by someone else after you opened it. Nothing was saved; '
+                                           'review the current marks and edit again.'), back)
             for sid, st in marks.items():
                 rec = c.execute('SELECT id,status FROM attendance_records WHERE session_id=%s AND student_id=%s FOR UPDATE',
                                 (att['id'], sid)).fetchone()

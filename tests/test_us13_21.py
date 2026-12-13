@@ -107,7 +107,9 @@ def day(n):
 def test_us13_teacher_records_edits_without_duplicates():
     w = W()
     page = w.t.get('/academic/offering/%d?tab=attendance' % w.off).text
-    assert 'Save Attendance' in page and 'Alice Brown' in page and 'Excused' in page and 'Late' not in page
+    assert 'Edit attendance' in page and 'type="radio"' not in page          # read-only until Edit attendance
+    page = w.t.get('/academic/offering/%d?tab=attendance&mode=edit' % w.off).text
+    assert 'Save attendance' in page and 'Alice Brown' in page and 'Excused' in page and 'Late' not in page
     st, loc, err, notice = w.attend({w.s1: 'present', w.s2: 'absent'}, day(3))
     assert 'Attendance saved for' in notice and 'date=%s' % day(3).isoformat() in loc
     assert len(q('SELECT * FROM attendance_sessions')) == 1 and len(q('SELECT * FROM attendance_records')) == 2
@@ -120,7 +122,7 @@ def test_us13_teacher_records_edits_without_duplicates():
     assert q1('SELECT old_status,new_status,editor_id FROM attendance_revisions') == {'old_status': 'absent', 'new_status': 'excused', 'editor_id': w.t1}
     assert {r['action'] for r in q('SELECT action FROM audit')} >= {'attendance.saved', 'attendance.edited'}
     # Reopening the lesson shows saved statuses; persists for a new login session.
-    page = Session('john@test.io').get('/academic/offering/%d?tab=attendance&date=%s&lesson=1' % (w.off, day(3).isoformat())).text
+    page = Session('john@test.io').get('/academic/offering/%d?tab=attendance&date=%s&lesson=1&mode=edit' % (w.off, day(3).isoformat())).text
     assert re.search(r'name="status-%d" value="excused"[^>]*checked' % w.s2, page)
     # A second lesson on the same day is a separate lesson.
     ok(w.attend({w.s1: 'absent', w.s2: 'present'}, day(3), lesson=2))

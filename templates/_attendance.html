@@ -1,0 +1,50 @@
+{# Attendance register: read-only by default; "Edit attendance" opens per-student choices; saving asks for confirmation. #}
+{% import '_ui.html' as ui %}{% import '_perf.html' as pf %}
+
+{% macro counts_bar(k) -%}
+<div class="att-sum" aria-label="{{ _('Attendance summary') }}">
+  <span><b>{{k.total}}</b> {{ _('Total students') }}</span><span class="p"><b>{{k.present}}</b> {{ _('Present') }}</span>
+  <span class="a"><b>{{k.absent}}</b> {{ _('Absent') }}</span><span class="e"><b>{{k.excused}}</b> {{ _('Excused') }}</span>
+  <span class="n"><b>{{k.unmarked}}</b> {{ _('Not marked') }}</span>
+</div>
+{%- endmacro %}
+
+{% macro register(roster, records, former, counts, can_edit, edit, action, hidden, edit_url, cancel_url, require_all=false, group='') -%}
+<section class="card mb-18" id="register">
+  <div class="card-head"><h2 class="card-title">{{ _('Attendance register') }}</h2>
+    {% if can_edit and not edit and roster %}<a class="btn primary sm" href="{{edit_url}}" id="edit-attendance">{{ ui.icon('edit') }}{{ _('Edit attendance') }}</a>
+    {% elif edit %}<span class="badge accent">{{ _('Editing') }}</span>{% endif %}</div>
+  {{ counts_bar(counts) }}
+  {% if not roster and not former %}{{ ui.empty(_('No students on the roster'), _('Students appear when they are in group {group} or enrolled individually.', group=group), 'users') }}
+  {% elif edit %}
+  <form method="post" action="{{action}}" data-att-form data-leave-msg="{{ _('You have unsaved attendance changes. Leave without saving?') }}" {% if require_all %}data-require-all{% endif %}>{{ ui.csrf_input() }}
+    {% for k, v in hidden.items() %}<input type="hidden" name="{{k}}" value="{{v}}">{% endfor %}
+    <div class="table-wrap"><table class="table fit"><thead><tr><th>{{ _('Student') }}</th><th class="att-col">{{ _('Present') }}</th><th class="att-col">{{ _('Absent') }}</th><th class="att-col">{{ _('Excused') }}</th></tr></thead><tbody>
+    {% for s in roster %}{% set r = records.get(s.id) %}<tr data-student="{{s.id}}">
+      <td><span class="strong">{{s.full_name}}</span><span class="sub">{{s.email}}{% if s.home_group and group and s.home_group != group %} · {{ _('group {group}', group=s.home_group) }}{% endif %}</span>
+        {% if require_all %}<input type="hidden" name="student_id" value="{{s.id}}">{% endif %}<input type="hidden" name="ver-{{s.id}}" value="{{r.version if r else 0}}"></td>
+      {% for v, l, c in [('present', _('Present'), 'p'), ('absent', _('Absent'), 'a'), ('excused', _('Excused'), 'e')] %}
+      <td class="att-col"><label class="att-radio {{c}}"><input type="radio" name="status-{{s.id}}" value="{{v}}" {{'checked' if r and r.status == v}} aria-label="{{ _('{status}: {name}', status=l, name=s.full_name) }}"><span aria-hidden="true"></span></label></td>{% endfor %}
+    </tr>{% endfor %}
+    </tbody></table></div>
+    <div class="card-foot"><span class="small muted">{{ _('Every student must be marked before saving.') if require_all else _('Students left unmarked stay Not marked. They are never counted as absent.') }}</span>
+      <div class="row"><a class="btn" href="{{cancel_url}}" data-att-cancel>{{ _('Cancel') }}</a><button class="btn primary" type="submit">{{ ui.icon('check') }}{{ _('Save attendance') }}</button></div></div>
+    <dialog class="modal" id="att-confirm" aria-labelledby="att-confirm-title"><div class="modal-head"><h2 id="att-confirm-title">{{ _('Confirm attendance') }}</h2></div>
+      <div class="modal-body"><dl class="modal-summary">
+        <dt>{{ _('Total students') }}</dt><dd data-k="total"></dd><dt>{{ _('Present') }}</dt><dd data-k="present"></dd>
+        <dt>{{ _('Absent') }}</dt><dd data-k="absent"></dd><dt>{{ _('Excused') }}</dt><dd data-k="excused"></dd><dt>{{ _('Not marked') }}</dt><dd data-k="unmarked"></dd></dl>
+        <p class="small muted" data-unmarked-note hidden>{{ _('Unmarked students stay Not marked. They are not saved as absent.') }}</p>
+        <p class="alert" data-missing-note hidden>{{ _('Mark every student before saving this lesson.') }}</p></div>
+      <div class="modal-foot"><button class="btn" type="button" data-att-back>{{ _('Cancel') }}</button><button class="btn primary" type="button" data-att-confirm>{{ _('Confirm') }}</button></div></dialog>
+  </form>
+  {% else %}
+  <div class="table-wrap"><table class="table fit"><thead><tr><th>{{ _('Student') }}</th><th>{{ _('Status') }}</th><th class="hide-sm">{{ _('Last change') }}</th></tr></thead><tbody>
+  {% for s in roster %}{% set r = records.get(s.id) %}<tr>
+    <td><span class="strong">{{s.full_name}}</span><span class="sub">{{s.email}}{% if s.home_group and group and s.home_group != group %} · {{ _('group {group}', group=s.home_group) }}{% endif %}</span></td>
+    <td>{% if r %}{{ pf.att_badge(r.status) }}{% else %}<span class="badge plain muted">{{ _('Not marked') }}</span>{% endif %}</td>
+    <td class="small muted hide-sm">{% if r %}{{r.updated_at|dt}}{% if r.updated_by_name %} · {{r.updated_by_name}}{% endif %}{% if r.changes %} · {{ _n('corrected {n} time', 'corrected {n} times', r.changes) }}{% endif %}{% else %}—{% endif %}</td></tr>{% endfor %}
+  {% for f in former %}<tr class="muted"><td>{{f.full_name}}<span class="sub">{{ _('no longer on this roster · kept as recorded') }}</span></td><td>{{ pf.att_badge(f.status) }}</td><td class="hide-sm"></td></tr>{% endfor %}
+  </tbody></table></div>
+  {% endif %}
+</section>
+{%- endmacro %}

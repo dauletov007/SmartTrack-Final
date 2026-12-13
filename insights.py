@@ -88,6 +88,14 @@ def install_insights(app, db, view, require, guard, now, audit, go):
                 ON CONFLICT (offering_id, lesson_date, lesson_no) DO UPDATE SET topic=EXCLUDED.topic,
                     updated_by=EXCLUDED.updated_by, updated_at=EXCLUDED.updated_at
                 RETURNING id, (xmax = 0) inserted''', (offering_id, d, lesson_no, topic.strip(), u['id'], t, u['id'], t)).fetchone()
+            form = await req.form()
+            versions = {sid: str(form.get('ver-%d' % sid)) for sid in student_id if form.get('ver-%d' % sid) is not None}
+            if versions:   # the register was saved by someone else after this form was opened: keep their marks
+                current = {r['student_id']: str(r['version']) for r in c.execute(
+                    'SELECT student_id, version FROM attendance_records WHERE session_id=%s', (ss['id'],)).fetchall()}
+                if any(current.get(sid, '0') != v for sid, v in versions.items()):
+                    raise FormError(409, _('This attendance was changed by someone else after you opened it. Nothing was saved; '
+                                           'review the current marks and edit again.'), back)
             changed = created = 0
             for sid, st in zip(student_id, status):
                 rec = c.execute('SELECT id, status FROM attendance_records WHERE session_id=%s AND student_id=%s FOR UPDATE',

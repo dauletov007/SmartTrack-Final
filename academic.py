@@ -1641,7 +1641,8 @@ def install(app, db, view, require, guard, now, audit, go):
     # -------------------------------------------------------- student grades
     # ----------------------------------------------------- course / gradebook
     @app.get('/academic/offering/{offering_id}')
-    def offering_page(req: Request, offering_id: int, assessment: int = 0, tab: str = '', date: str = '', lesson: int = 1):
+    def offering_page(req: Request, offering_id: int, assessment: int = 0, tab: str = '', date: str = '', lesson: int = 1,
+                     session: int = 0, mode: str = ''):
         import performance as perf
         u = require(req)
         if u['role'] not in ('admin', 'teacher', 'student'):
@@ -1711,18 +1712,30 @@ def install(app, db, view, require, guard, now, audit, go):
                 except ValueError:
                     chosen = min(max(today, o['start_date']), o['end_date'])
                 lesson = lesson if 1 <= lesson <= 8 else 1
-                session, records = perf.attendance_sheet(c, offering_id, chosen, lesson)
+                sheet, records = perf.attendance_sheet(c, offering_id, chosen, lesson)
                 listed = {s['id'] for s in students}
                 former_att = [dict(student_id=r['student_id'], full_name=r['full_name'], status=r['status'])
                               for r in records.values() if r['student_id'] not in listed]
                 classes = c.execute('''SELECT cs.*, (SELECT COUNT(*) FROM attendance_records r JOIN attendance_sessions x ON x.id=r.session_id
                     WHERE x.class_session_id=cs.id) marked FROM class_sessions cs WHERE cs.offering_id=%s
                     ORDER BY cs.session_date, cs.start_time''', (offering_id,)).fetchall()
+                import schedule as sch
+                has_timetable = bool(classes) or bool(c.execute(
+                    "SELECT 1 FROM class_slots WHERE offering_id=%s AND status='active' LIMIT 1", (offering_id,)).fetchone())
+                records = sch.sheet_records(c, sheet['id']) if sheet else {}
                 att = {'sessions': perf.attendance_sessions(c, offering_id), 'date': chosen, 'lesson': lesson,
-                       'classes': classes, 'has_timetable': bool(classes) or bool(c.execute(
-                           "SELECT 1 FROM class_slots WHERE offering_id=%s AND status='active' LIMIT 1", (offering_id,)).fetchone()),
-                       'session': session, 'records': records, 'former': former_att, 'today': today,
+                       'classes': classes, 'has_timetable': has_timetable,
+                       'session': sheet, 'records': records, 'former': former_att, 'today': today,
+                       'counts': sch.summary(students, records),
+                       'legacy_view': bool(has_timetable and date and sheet and not sheet['class_session_id']),
+                       'edit': mode == 'edit' and u['role'] == 'teacher',
                        'max_date': min(today, o['end_date']), 'min_date': o['start_date']}
+                if has_timetable and not att['legacy_view']:
+                    try:
+                        day = _dt.date.fromisoformat(date) if date else None
+                    except ValueError:
+                        day = None
+                    att['course'] = sch.course_attendance(c, u, o, students, session, day, today)
         maxima = {a['id']: a['max_score'] for a in assessments}
         grades = [dict(g, pct=perf.assessment_pct(g['score'], maxima.get(g['assessment_id']))) for g in grades]
         gmap = {'%s:%s' % (g['assessment_id'], g['student_id']): g for g in grades}

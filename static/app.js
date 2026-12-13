@@ -73,6 +73,7 @@
       ok.className = 'btn ' + (f.hasAttribute('data-confirm-safe') ? 'primary' : 'danger-solid');
       pending = f; openDialog(d); return;
     }
+    if (e.defaultPrevented) return;   // another handler (e.g. the attendance confirmation) stopped this submit
     // Remember entered values so they survive a validation error round-trip.
     if (f.id && f.hasAttribute('data-persist')) {
       var data = {};
@@ -156,5 +157,37 @@
       }
     }
     var auto = document.querySelector('dialog[data-autoopen]'); if (auto) openDialog(auto);
+    // Attendance register (edit mode): warn before leaving with unsaved marks; confirm the summary before saving.
+    var af = document.querySelector('form[data-att-form]');
+    if (af) {
+      var dirty = false, leaving = false, dlg = af.querySelector('#att-confirm');
+      af.addEventListener('change', function () { dirty = true; });
+      window.addEventListener('beforeunload', function (e) { if (dirty && !leaving) { e.preventDefault(); e.returnValue = ''; } });
+      document.querySelectorAll('[data-att-cancel]').forEach(function (a) { a.addEventListener('click', function () { leaving = true; }); });
+      var counts = function () {
+        var k = { total: 0, present: 0, absent: 0, excused: 0, unmarked: 0 };
+        af.querySelectorAll('tr[data-student]').forEach(function (tr) {
+          k.total++; var c = tr.querySelector('input[type=radio]:checked'); if (c) k[c.value]++; else k.unmarked++;
+        });
+        return k;
+      };
+      af.addEventListener('submit', function (e) {
+        if (af.dataset.confirmed) { leaving = true; return; }
+        e.preventDefault();
+        var k = counts();
+        dlg.querySelectorAll('[data-k]').forEach(function (dd) { dd.textContent = k[dd.getAttribute('data-k')]; });
+        var missing = af.hasAttribute('data-require-all') && k.unmarked > 0;
+        dlg.querySelector('[data-unmarked-note]').hidden = !(k.unmarked > 0 && !missing);
+        dlg.querySelector('[data-missing-note]').hidden = !missing;
+        dlg.querySelector('[data-att-confirm]').disabled = missing || k.unmarked === k.total;
+        openDialog(dlg);
+      });
+      dlg.querySelector('[data-att-back]').addEventListener('click', function () { dlg.close(); });
+      dlg.querySelector('[data-att-confirm]').addEventListener('click', function () { af.dataset.confirmed = '1'; leaving = true; dlg.close(); af.requestSubmit ? af.requestSubmit() : af.submit(); });
+      document.querySelectorAll('[data-att-nav]').forEach(function (el) {
+        var guard = function (e) { if (dirty && !window.confirm(af.getAttribute('data-leave-msg'))) { e.preventDefault(); e.stopImmediatePropagation(); if (el.tagName !== 'A') el.form.reset(); } else leaving = true; };
+        el.addEventListener(el.tagName === 'A' ? 'click' : 'change', guard, true);
+      });
+    }
   });
 })();
