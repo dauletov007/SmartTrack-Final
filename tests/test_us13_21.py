@@ -458,7 +458,7 @@ def test_parent_sidebar_attendance_item_opens_the_attendance_tab():
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
     nav = page.split('class="sb-nav"')[1].split('</nav>')[0]
     labels = re.findall(r'<span>([^<]+)</span>', nav)
-    assert labels == ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'Profile']
+    assert labels == ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile']
     assert re.search(r'sb-link active" href="[^"]*\?tab=attendance"', nav)       # Attendance is highlighted
     assert len(re.findall(r'sb-link active', nav)) == 1
     # The Attendance tab, its percentages, history and US18 warnings are unchanged.
