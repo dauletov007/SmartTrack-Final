@@ -3,7 +3,7 @@
 {% block body %}
 <div class="public">
   <header class="public-top">
-    <a class="brand" href="/"><span class="brand-mark">st</span>smart<span>track</span><i>.</i></a>
+    <a class="brand" href="/">{% include "_brand_mark.html" %}smart<span>track</span><i>.</i></a>
     <nav class="public-nav" aria-label="{{ _('Main') }}">
       {% if user %}<a class="btn ghost" href="/dashboard">{{_('Dashboard')}}</a>
       {% else %}<a class="btn ghost" href="/login">{{_('Log in')}}</a><a class="btn primary" href="/register">{{_('Sign up')}}</a>{% endif %}

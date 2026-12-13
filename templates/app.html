@@ -51,7 +51,7 @@
 <a class="skip" href="#main">{{ _('Skip to content') }}</a>
 <div class="app-shell">
   <aside class="sidebar" id="sidebar" aria-label="{{ _('Sidebar') }}">
-    <div class="sb-brand"><a class="brand" href="{{ '/academic/admin' if role=='admin' else '/dashboard' }}"><span class="brand-mark">st</span>smart<span>track</span><i>.</i></a></div>
+    <div class="sb-brand"><a class="brand" href="{{ '/academic/admin' if role=='admin' else '/dashboard' }}">{% include "_brand_mark.html" %}smart<span>track</span><i>.</i></a></div>
     <div class="sb-section">{{ {'admin':_('Administration'),'teacher':_('Teaching'),'student':_('Study'),'parent':_('Family')}.get(role,'') }}</div>
     <nav class="sb-nav" aria-label="{{ _('Main') }}">
       {%- for key,label,href,ic,badge in items %}
