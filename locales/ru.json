@@ -1738,5 +1738,8 @@
  "audit|Retakes reconciled": "Сверка повторных прохождений",
  "retake|Pending": "Ожидает записи",
  "retake|Enrolled": "Записан",
- "enrollment|retake": "повторное прохождение"
+ "enrollment|retake": "повторное прохождение",
+ "Assessment Comparison by Subject": "Сравнение оценочных заданий по предметам",
+ "No assessment results in this semester yet": "В этом семестре пока нет результатов оценочных заданий",
+ "Results appear here once assessments are graded.": "Результаты появятся здесь, когда задания будут оценены."
 }

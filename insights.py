@@ -14,7 +14,9 @@ from fastapi.responses import Response
 
 import performance as perf
 from academic import OFFERING_SQL, FormError, writable_reason
-from charts import bar_chart, line_chart
+from charts import bar_chart, grouped_bar_chart
+from html import escape as _esc
+from markupsafe import Markup
 
 STATUS_LABELS = {'present': 'Present', 'absent': 'Absent', 'excused': 'Excused'}
 
@@ -320,12 +322,54 @@ def policy_text():
              'Low-performance warning below 60%.')
 
 
+# Assessment comparison colours: Pre-Final assessments in order (lime, soft blue, then further soft tones), Final Exam purple.
+PREFINAL_COLOURS = ('#A9C95A', '#8DB4E2', '#7CC4B8', '#E3B868', '#E2A0A8', '#A7ADA2')
+FINAL_COLOUR = '#B39DDB'
+
+
+def assessment_comparison(rec):
+    """Groups (subjects) and series (assessments by their real titles) for the selected semester. Only assessments that
+    count toward the grade are used; Pre-Final ones keep their teacher-given titles in order and the Final Exam comes
+    last. A series or subject with no graded result at all is left out. Percentages are score / max × 100."""
+    keys, names, by_course = [], {}, []
+    for cr in rec['courses']:
+        row = {}
+        for a in cr['assessments']:
+            if not a['counted'] or a.get('category') not in ('prefinal', 'final'):
+                continue
+            key = '\x00final' if a['category'] == 'final' else ' '.join(a['title'].split()).casefold()
+            if key not in names:
+                names[key] = _('Final Exam') if a['category'] == 'final' else ' '.join(a['title'].split())
+                keys.append(key)
+            if key not in row or (row[key]['pct'] is None and a['pct'] is not None):
+                row[key] = {'pct': a['pct'], 'score': a['score'], 'max': a['max_score']}
+        if any(c['pct'] is not None for c in row.values()):
+            by_course.append((cr['offering'], row))
+    keys = [k for k in keys if k != '\x00final'] + [k for k in keys if k == '\x00final']
+    keys = [k for k in keys if any(row.get(k, {}).get('pct') is not None for _o, row in by_course)]
+    groups = [(o['code'], '%s (%s)' % (o['name'], o['code'])) for o, _r in by_course]
+    series = [(names[k], FINAL_COLOUR if k == '\x00final' else PREFINAL_COLOURS[i % len(PREFINAL_COLOURS)],
+               [row.get(k) for _o, row in by_course]) for i, k in enumerate(keys)]
+    return groups, series
+
+
+def assessment_chart(rec):
+    """Legend plus a wide (desktop) and a compact (phone) grouped bar chart, or '' when nothing is graded yet."""
+    groups, series = assessment_comparison(rec)
+    if not groups or not series:
+        return Markup('')
+    title = _('Assessment Comparison by Subject')
+    legend = ''.join('<span class="chart-key"><i style="background:%s"></i>%s</span>' % (colour, _esc(name))
+                     for name, colour, _cells in series)
+    if any(cell is not None and cell['pct'] is None for _n, _c, cells in series for cell in cells):
+        legend += '<span class="chart-key muted">— %s</span>' % _esc(_('Not graded'))
+    return Markup('<div class="chart-legend">%s</div><div class="chart-wide">%s</div><div class="chart-narrow">%s</div>'
+                  % (legend, grouped_bar_chart(groups, series, title),
+                     grouped_bar_chart(groups, series, title, width=380, height=230, compact=True)))
+
+
 def dashboard_charts(rec):
-    """Bar chart of subject averages and line chart of results over time for one student record."""
+    """Bar chart of subject averages and the assessment comparison chart for one student record."""
     bars = bar_chart([(cr['offering']['code'], cr['average']) for cr in rec['courses']], _('Average grade by subject'),
                      threshold=perf.LOW_GRADE_THRESHOLD)
-    labels = [(i18n.format_date(t['date'], '%d %b') if t['date'] else '—') for t in rec['trend']]
-    line = line_chart(labels, [(_('Assessment result'), [t['pct'] for t in rec['trend']]),
-                               (_('Running average'), [t['running'] for t in rec['trend']])],
-                      _('Results over time')) if rec['trend'] else ''
-    return bars, line
+    return bars, assessment_chart(rec)

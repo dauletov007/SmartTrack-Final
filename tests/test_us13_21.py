@@ -255,7 +255,9 @@ def test_us16_dashboard_metrics_charts_and_semesters():
     # MATH = (90×10 + 70×10)/20 = 80% provisional; CS = 40%; overall = 60% (provisional); attendance 50%; 2 subjects
     assert 'Average grade' in page and '60%' in page and 'Active courses' in page
     assert 'MATH101=80%' in page and 'CS201=40%' in page          # bar chart values match the database
-    assert '<polyline' in page and 'Grade trend' in page
+    # Assessment comparison: real percentages per subject and assessment title (MATH Quiz 9/10, Midterm 70/100; CS Lab 20/50)
+    assert 'Assessment Comparison by Subject' in page and 'Grade trend' not in page and '<polyline' not in page
+    assert 'MATH101|Quiz=90%' in page and 'MATH101|Midterm=70%' in page and 'CS201|Lab=40%' in page
     assert 'Course performance' in page and 'Pre-Final' in page and 'provisional' in page
     assert re.search(r'Absence</span><span class="stat-value"[^>]*>—<', page) and 'Schedule not set' in page
     # A previous semester with no data renders an empty state
@@ -282,6 +284,7 @@ def test_us16_empty_dashboard():
     W()
     page = Session('carol@test.io').get('/dashboard').text
     assert ('No grades in this semester yet' in page or 'No courses in this semester' in page) and '<polyline' not in page
+    assert 'No assessment results in this semester yet' in page or 'No courses in this semester' in page
     assert re.search(r'id="gpa-semester".*?<span class="stat-value">—</span>', page, re.S)     # no GPA, never 0.00
 
 
@@ -458,8 +461,9 @@ def test_parent_sidebar_attendance_item_opens_the_attendance_tab():
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
     nav = page.split('class="sb-nav"')[1].split('</nav>')[0]
     labels = re.findall(r'<span>([^<]+)</span>', nav)
-    assert labels == ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile']
-    assert re.search(r'sb-link active" href="[^"]*\?tab=attendance"', nav)       # Attendance is highlighted
+    # Attendance is no longer a separate sidebar item: it is a tab of Child Performance, which stays highlighted.
+    assert labels == ['Overview', 'Child Performance', 'Schedule', 'AI Assistant', 'Profile']
+    assert re.search(r'sb-link active" href="[^"]*\?tab=courses"[^>]*>.*?<span>Child Performance</span>', nav, re.S)
     assert len(re.findall(r'sb-link active', nav)) == 1
     # The Attendance tab, its percentages, history and US18 warnings are unchanged.
     tabs = page.split('class="tabs"')[1].split('</nav>')[0]

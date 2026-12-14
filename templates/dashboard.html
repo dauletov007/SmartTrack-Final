@@ -23,9 +23,8 @@
     {% set ab = [] %}{% for cr in rec.courses if cr.absence.state == 'calculated' %}{% set _x = ab.append((cr.offering.code, cr.absence.ratio)) %}{% endfor %}
     {% if ab %}<div class="chart-wrap">{{ bar_chart(ab, _('Absence by subject')) }}</div>{% else %}{{ ui.empty(_('No attendance figures yet'), _('Absence is calculated once the course schedule is confirmed.'), 'check-square') }}{% endif %}</section>
 </div>
-{% if rec.trend|length > 1 %}
-<section class="card mb-18"><div class="card-head"><h2 class="card-title">{{ _('Grade trend') }}</h2></div><div class="chart-wrap">{{ charts[1] }}</div></section>
-{% endif %}
+<section class="card mb-18" id="assessment-comparison"><div class="card-head"><h2 class="card-title">{{ _('Assessment Comparison by Subject') }}</h2></div>
+  {% if charts[1] %}<div class="chart-wrap">{{ charts[1] }}</div>{% else %}{{ ui.empty(_('No assessment results in this semester yet'), _('Results appear here once assessments are graded.'), 'chart') }}{% endif %}</section>
 
 <section class="card mb-18" id="course-performance">
   <div class="card-head"><h2 class="card-title">{{ _('Course performance') }} <span class="count">{{ o.course_rows|length }}</span></h2><a class="btn ghost sm" href="{{ grades_url }}">{{ _('All grades') }} {{ ui.icon('chevron') }}</a></div>

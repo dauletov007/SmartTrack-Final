@@ -560,3 +560,11 @@ dialog.modal[open]{animation:pop .14s ease-out}
 .ai-note{margin:0;text-align:center}
 @media (max-width:720px){.ai-chat{height:calc(100vh - var(--top-h) - 150px)}.ai-bubble{max-width:90%}.ai-head{align-items:flex-start}}
 .retake-bad{color:var(--bad);font-weight:650}
+/* Assessment comparison: legend, wide/compact chart, tap tooltip */
+.chart-legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:2px 0 8px;font-size:12.5px;color:var(--text-2)}
+.chart-key{display:inline-flex;align-items:center;gap:6px}
+.chart-key i{width:11px;height:11px;border-radius:3px;display:inline-block}
+.chart-narrow{display:none}
+@media (max-width:640px){.chart-wide{display:none}.chart-narrow{display:block}}
+.chart [data-tip]{cursor:pointer}
+.chart-tip{position:fixed;z-index:60;max-width:260px;padding:6px 9px;border-radius:8px;background:var(--text);color:#fff;font-size:12px;line-height:1.35;pointer-events:none;box-shadow:var(--shadow-pop)}
