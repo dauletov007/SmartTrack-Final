@@ -62,7 +62,8 @@
 {# Final course outcome (separate from the numeric grade). #}
 {% macro outcome_badge(cr) -%}
 {%- set k = cr.outcome.key -%}
-{%- if k == 'retake' %}<span class="badge bad">{{ _('Retake required') }}</span>
+{%- if k == 'retake' and cr.outcome.recorded %}<span class="badge bad">{{ _('Retake required') }}</span><span class="sub">{{ {'absence': _('Excessive absence'), 'grade': _('Low grade'), 'both': _('Excessive absence and low grade')}[cr.outcome.reason or 'absence'] }}</span>
+{%- elif k == 'retake' %}<span class="badge warn">{{ _('At risk of retake') }}</span>
 {%- elif k == 'passed' %}<span class="badge ok">{{ _('Passed') }}</span>
 {%- elif k == 'failed' %}<span class="badge bad">{{ _('Failed') }}</span>
 {%- elif k == 'no_final' %}<span class="badge plain muted">{{ _('No final grade') }}</span>
@@ -71,11 +72,17 @@
 {%- if cr.retake_of %}<span class="sub">{{ _('Retake of {semester}', semester=cr.retake_of.label) }}</span>{% endif -%}
 {%- endmacro %}
 
+{# Retake warnings: "Retake required" once recorded at semester close (absence above 30% and/or final grade below 50%),
+   "At risk of retake" while the semester is open (absence above 30%; it can still change). #}
 {% macro attendance_warnings(rec, child_name=None) -%}
-{% if rec.attendance_alerts %}<div class="warn-list" role="alert" aria-label="{{ _('Retake warnings') }}">
-  {% for cr in rec.attendance_alerts %}<div class="warn-card">{{ ui.icon('alert') }}<div><strong>{{ _('Retake required') }}{% if child_name %}: {{child_name}}{% endif %} — {{cr.offering.name}} ({{cr.offering.code}})</strong>
-    <span class="warn-meta">{{cr.absence.text}}. {{ _('More than 30% absence means the whole subject must be repeated, even with a passing grade') }}{% if cr.outcome.recorded %} {{ _('(recorded when the semester closed)') }}{% endif %}. {{ _('Excused absences are not counted.') }}</span></div>
-    <span class="warn-value">{{cr.absence.percent}}</span></div>{% endfor %}
+{% set alerts = rec.retakes if rec.retakes is defined else rec.attendance_alerts %}
+{% if alerts %}<div class="warn-list" role="alert" aria-label="{{ _('Retake warnings') }}">
+  {% for cr in alerts %}{% set recorded = cr.outcome.recorded and cr.outcome.key == 'retake' %}{% set why = (cr.outcome.reason if recorded else 'absence') or 'absence' %}
+  <div class="warn-card">{{ ui.icon('alert') }}<div><strong>{{ _('Retake required') if recorded else _('At risk of retake') }}{% if child_name %}: {{child_name}}{% endif %} — {{cr.offering.name}} ({{cr.offering.code}})</strong>
+    <span class="warn-meta">{% if why in ('absence', 'both') %}{{cr.absence.text}}. {{ _('More than 30% absence means the whole subject must be repeated, even with a passing grade') }}.{% endif %}
+      {%- if why in ('grade', 'both') %} {{ _('Final course grade {grade} is below 50%, so the whole subject must be repeated.', grade=cr.percent|pct) }}{% endif %}
+      {%- if recorded %} {{ _('Recorded when the semester closed; no credits are earned for this attempt.') }}{% else %} {{ _('Excused absences are not counted.') }}{% endif %}</span></div>
+    <span class="warn-value">{{ cr.absence.percent if why != 'grade' else cr.percent|pct }}</span></div>{% endfor %}
 </div>{% endif %}
 {%- endmacro %}
 
@@ -113,7 +120,7 @@
 {% for cr in rec.courses %}<tr><td><span class="strong">{{cr.offering.name}}</span> <span class="code">{{cr.offering.code}}</span></td>
   <td class="num">{{cr.att.present + cr.att.absent + cr.att.excused}}</td><td class="num">{{cr.att.present}}</td><td class="num">{{cr.att.absent}}</td><td class="num">{{cr.att.excused}}</td>
   <td class="num">{{ absence_cell(cr.absence) }}</td>
-  <td>{% if cr.absence.state != 'calculated' %}<span class="badge plain muted">{{cr.absence.label}}</span>{% elif cr.absence.retake %}<span class="badge bad">{{ _('Retake required') }}</span>{% else %}<span class="badge ok">{{ _('Within 30% limit') }}</span>{% endif %}</td></tr>
+  <td>{% if cr.absence.state != 'calculated' %}<span class="badge plain muted">{{cr.absence.label}}</span>{% elif cr.absence.retake %}<span class="badge {{'bad' if cr.absence.recorded else 'warn'}}">{{ cr.absence.retake_label }}</span>{% else %}<span class="badge ok">{{ _('Within 30% limit') }}</span>{% endif %}</td></tr>
 {% endfor %}</tbody>
 {% if rec.courses|length > 1 %}<tfoot><tr><td class="strong" style="padding-left:18px">{{ _('Overall') }}</td><td class="num strong">{{rec.att.present + rec.att.absent + rec.att.excused}}</td><td class="num strong">{{rec.att.present}}</td><td class="num strong">{{rec.att.absent}}</td><td class="num strong">{{rec.att.excused}}</td><td class="num strong">{{ absence_cell(rec.absence) }}</td><td></td></tr></tfoot>{% endif %}
 </table></div>
@@ -149,7 +156,7 @@
   <td class="center"><span class="strong">{{ r.letter or '—' }}</span></td>
   <td class="num">{{ '%.2f'|format(r.points) if r.points is not none else '—' }}</td>
   <td class="num">{{ r.credits|num if r.credits is not none else '—' }}</td>
-  <td>{% if r.status == 'counts' %}<span class="badge ok">{{ _('Yes') }}</span>{% if r.reason == 'attendance' %}<span class="sub">{{ _('Retake required: counted as F') }}</span>{% endif %}
+  <td>{% if r.status == 'counts' %}<span class="badge ok">{{ _('Yes') }}</span>{% if r.reason == 'attendance' %}<span class="sub">{{ _('Retake required: counted as F') }}</span>{% elif r.cr.outcome.key == 'retake' and r.cr.outcome.recorded %}<span class="sub">{{ _('Retake required (low grade)') }}</span>{% endif %}
     {%- elif r.status == 'missing_credits' %}<span class="badge warn">{{ _('Incomplete') }}</span><span class="sub">{{ _('Credits not set') }}</span>
     {%- elif r.status == 'replaced' %}<span class="badge plain muted">{{ _('No') }}</span><span class="sub">{{ _('Replaced by a later attempt: {course}', course=r.replaced_by) }}</span>
     {%- else %}<span class="badge plain muted">{{ _('No') }}</span><span class="sub">{{ _('Not finished') }}</span>{% endif %}</td></tr>

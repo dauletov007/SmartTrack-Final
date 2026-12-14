@@ -1,22 +1,42 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}
 {% set nav_active = 'retakes' %}{% set page_title = _('Retakes') %}
+{# Read-only monitoring. Students are enrolled in a retake through the normal course enrollment (course page -> Students). #}
 {% block page %}
-<div class="page-head"><div><h1 class="page-title">{{ _('Required retakes') }}</h1><p class="page-sub">{{ _('Students whose absence was above 30% when a semester closed. They repeat the whole subject, even with a passing grade. Enroll them in an offering of the same subject in the next semester; the earlier attempt and its grades stay linked.') }}</p></div></div>
+<div class="page-head"><div><h1 class="page-title">{{ _('Retakes') }}</h1><p class="page-sub">{{ _('Students who exceeded the 30% absence limit or received a final course grade below 50% must repeat the subject.') }}</p></div></div>
+
+<section class="stats four" id="retake-summary">
+  <div class="stat"><span class="stat-label">{{ ui.icon('alert') }}{{ _('Total required retakes') }}</span><span class="stat-value">{{summary.total}}</span><span class="stat-note">{{ _n('{n} subject attempt', '{n} subject attempts', summary.total) }}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('clock') }}{{ _c('retake', 'Pending') }}</span><span class="stat-value">{{summary.pending}}</span><span class="stat-note">{{ _('not yet enrolled') }}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('check-square') }}{{ _('Enrolled') }}</span><span class="stat-value">{{summary.enrolled}}</span><span class="stat-note">{{ _('in a repeat attempt') }}</span></div>
+  <div class="stat"><span class="stat-label">{{ ui.icon('users') }}{{ _('Students affected') }}</span><span class="stat-value">{{summary.students}}</span><span class="stat-note">{{ _('unique students') }}</span></div>
+</section>
+
 <section class="card">
-{% if items %}<div class="table-wrap"><table class="table" id="retake-table"><thead><tr><th>{{ _('Student') }}</th><th>{{ _('Subject') }}</th><th>{{ _('Attempt') }}</th><th>{{ _('Absence') }}</th><th>{{ _('Recorded grade') }}</th><th>{{ _('Retake') }}</th></tr></thead><tbody>
-{% for r in items %}<tr>
-  <td><span class="strong">{{r.full_name}}</span><span class="sub">{{r.home_group or _('No group')}}</span></td>
-  <td>{{r.name}} <span class="code">{{r.code}}</span>{% if r.credits is not none %}<span class="sub">{{r.credits|num}} {{ _('credits not earned') }}</span>{% endif %}</td>
-  <td>{{r.label}}</td>
-  <td><span style="color:var(--bad);font-weight:650">{{r.absence.percent}}</span><span class="sub">{{r.absence.hours}}</span></td>
-  <td>{% if r.grade_state == 'final' %}{{r.grade_pct|pct}} <span class="sub">{{ _('Pass') if r.grade_passed else _('Fail') }} {{ _('· final') }}</span>{% elif r.grade_pct is not none %}{{r.grade_pct|pct}} <span class="sub">{{ _('provisional') }}</span>{% else %}<span class="muted">{{ _('No grade') }}</span>{% endif %}</td>
-  <td>{% if r.status == 'enrolled' %}<span class="badge ok">{{ _('Enrolled') }}</span><span class="sub">{{r.to_label}} · {{r.to_group}}</span>
-    {% else %}<span class="badge warn">{{ _('Pending') }}</span>
-      {% if r.offerings %}<form method="post" action="/academic/retakes/enroll" class="row" style="gap:6px;margin-top:6px">{{ ui.csrf_input() }}<input type="hidden" name="retake_id" value="{{r.id}}">
-        <select name="offering_id" class="input" style="width:auto" aria-label="{{ _('Course section in {name}', name=r.next.label) }}">{% for o in r.offerings %}<option value="{{o.id}}" {{'selected' if o.group_code_snapshot == r.home_group}}>{{o.group_code_snapshot}}{% if o.teacher %} · {{o.teacher}}{% endif %}</option>{% endfor %}</select>
-        <button class="btn primary sm">{{ _('Enroll in') }} {{r.next.label}}</button></form>
-      {% else %}<span class="sub">{{r.why}}</span>{% endif %}{% endif %}</td></tr>
-{% endfor %}</tbody></table></div>
-{% else %}{{ ui.empty(_('No required retakes'), _('A retake is recorded when a semester closes with a student above 30% absence on a confirmed schedule.'), 'check-square') }}{% endif %}
+  <form class="toolbar" method="get" action="/academic/retakes" id="retake-filters">
+    <label class="search">{{ ui.icon('search') }}<span class="sr-only">{{ _('Search students') }}</span><input name="q" value="{{f.q}}" placeholder="{{ _('Search students') }}"></label>
+    <select name="semester" aria-label="{{ _('Semester') }}" data-autosubmit><option value="0">{{ _('All semesters') }}</option>{% for s in semesters %}<option value="{{s.id}}" {{'selected' if f.semester==s.id}}>{{s.label}}</option>{% endfor %}</select>
+    <select name="group" aria-label="{{ _('Group') }}" data-autosubmit><option value="0">{{ _('All groups') }}</option>{% for g in groups %}<option value="{{g.id}}" {{'selected' if f.group==g.id}}>{{g.group_code}}</option>{% endfor %}</select>
+    <select name="reason" aria-label="{{ _('Reason') }}" data-autosubmit><option value="">{{ _('Any reason') }}</option>{% for k, l in reasons.items() %}<option value="{{k}}" {{'selected' if f.reason==k}}>{{ _(l) }}</option>{% endfor %}</select>
+    <select name="status" aria-label="{{ _('Status') }}" data-autosubmit><option value="">{{ _('Any status') }}</option>{% for k, l in statuses.items() %}<option value="{{k}}" {{'selected' if f.status==k}}>{{ _c('retake', l) }}</option>{% endfor %}</select>
+    <button class="btn sm" type="submit">{{ _('Apply') }}</button>
+    {% if f.q or f.semester or f.group or f.reason or f.status %}<a class="btn ghost sm" href="/academic/retakes">{{ ui.icon('x') }}{{ _('Clear') }}</a>{% endif %}
+  </form>
+{% if items %}<div class="table-wrap"><table class="table" id="retake-table"><thead><tr>
+  <th>{{ _('Student') }}</th><th>{{ _('Group') }}</th><th>{{ _('Subject') }}</th><th>{{ _('Semester') }}</th>
+  <th class="num">{{ _('Credits') }}</th><th class="num">{{ _('Absence %') }}</th><th class="num">{{ _('Final grade %') }}</th>
+  <th>{{ _('Reason') }}</th><th>{{ _('Status') }}</th></tr></thead><tbody>
+{% for r in items %}<tr data-reason="{{r.reason}}" data-status="{{r.status}}">
+  <td><span class="strong">{{r.full_name}}</span></td>
+  <td class="nowrap">{{ r.home_group or '—' }}</td>
+  <td>{{r.name}} <span class="code">{{r.code}}</span></td>
+  <td class="nowrap">{{r.label}}</td>
+  <td class="num">{{ r.credits|num if r.credits is not none else '—' }}</td>
+  <td class="num">{% if r.absence %}<span class="{{'retake-bad' if r.absence_over}}">{{r.absence.percent}}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+  <td class="num">{% if r.grade_final %}<span class="{{'retake-bad' if r.grade_low}}">{{r.grade_pct|pct}}</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+  <td><span class="badge {{'bad' if r.reason == 'both' else 'plain'}}">{{ _(reasons[r.reason]) }}</span></td>
+  <td>{% if r.status == 'enrolled' %}<span class="badge ok">{{ _('Enrolled') }}</span>{% if r.to_label %}<span class="sub nowrap">{{r.to_label}} · {{r.to_group}}</span>{% endif %}{% else %}<span class="badge warn">{{ _c('retake', 'Pending') }}</span>{% endif %}</td>
+</tr>{% endfor %}</tbody></table></div>
+{% elif f.q or f.semester or f.group or f.reason or f.status %}{{ ui.empty(_('No retakes match these filters'), '', 'search') }}
+{% else %}{{ ui.empty(_('No required retakes'), _('A retake is recorded when a semester closes with a student above 30% absence or below 50% in the final course grade.'), 'check-square') }}{% endif %}
 </section>
 {% endblock %}

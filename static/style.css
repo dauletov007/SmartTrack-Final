@@ -559,3 +559,4 @@ dialog.modal[open]{animation:pop .14s ease-out}
 .ai-send:disabled{opacity:.45;cursor:not-allowed}
 .ai-note{margin:0;text-align:center}
 @media (max-width:720px){.ai-chat{height:calc(100vh - var(--top-h) - 150px)}.ai-bubble{max-width:90%}.ai-head{align-items:flex-start}}
+.retake-bad{color:var(--bad);font-weight:650}

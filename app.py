@@ -953,7 +953,8 @@ def check_schema():
                c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='subjects' AND column_name='contact_hours'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.tables WHERE table_name='class_sessions'").fetchone() and \
                c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='course_offerings' AND column_name='credits_frozen'").fetchone() and \
-               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='student_coach_requests' AND column_name='question'").fetchone()
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='student_coach_requests' AND column_name='question'").fetchone() and \
+               c.execute("SELECT 1 FROM information_schema.columns WHERE table_name='course_outcomes' AND column_name='retake_reason'").fetchone()
         if not ok:
             logger.error('SmartTrack database schema is out of date. Back up the database, then run: /usr/bin/python3 app.py init-db')
             print('\n*** SmartTrack: database schema is out of date. Back up, then run: /usr/bin/python3 app.py init-db ***\n',flush=True)
@@ -962,7 +963,17 @@ def check_schema():
 app.router.on_startup.append(check_schema)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('command',choices=['init-db','create-admin']);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('command',choices=['init-db','create-admin','reconcile-retakes'])
+    p.add_argument('--apply',action='store_true',help='reconcile-retakes: write the changes (default: dry run, nothing is written)')
+    a=p.parse_args()
     setup()
     if a.command=='create-admin':create_admin(input('Admin email: '))
+    elif a.command=='reconcile-retakes':
+        import absence
+        with db() as c:
+            found=absence.reconcile_history(c,int(time.time()),apply=a.apply)
+            if not a.apply:c.connection.rollback()
+        print(('Applied: ' if a.apply else 'Dry run, nothing written (add --apply to write): ')+
+              '%(outcomes)d closed outcome(s) with a final grade below 50%% to record as retakes, %(retakes)d retake record(s) '
+              'to create, %(linked)d of them already enrolled in a later offering of the subject.'%found)
     else:print('PostgreSQL tables are ready.')
