@@ -424,10 +424,11 @@ def test_schedule_is_on_the_schedule_page_not_the_overview(clean):
             assert text in page, (email, text)
         for text in mustnot:
             assert text not in page, (email, text)
-    # Schedule page: a weekly time grid with week navigation (Previous week / Today / Next week).
+    # Schedule page: a weekly time grid of the current week, with no week buttons.
     ada = Session('ada@test.io')
     page = ada.get('/academic/my-schedule').text
-    assert 'Today' in page and 'Mathematics' in page and 'Physics' in page and 'Previous week' in page
+    assert 'Mathematics' in page and 'Physics' in page and 'class="tt-range"' in page
+    assert 'Previous week' not in page and 'Next week' not in page
     # Each parent sees only the linked child's classes; the admin is sent to the admin schedule.
     sam = Session('sam@test.io').get('/academic/my-schedule').text
     assert 'C-3' in sam and 'A-101' not in sam
