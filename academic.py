@@ -344,9 +344,22 @@ MIGRATION_V10 = [
 ]
 
 
+# Version 11: retake reasons. Additive only. A subject must be repeated when, at semester close, absence is above 30 %
+# or the confirmed final course grade is below 50 % (or both). retake_reason ('absence', 'grade', 'both') says which; it is
+# NULL for every outcome that is not a retake. Existing retakes (all created by the absence rule) get 'absence', or 'both'
+# when their recorded final grade is also below 50 %. Only the new column is filled; no grade, attendance or outcome changes.
+# Older closed outcomes recorded as 'failed' (final grade below 50 %) are NOT converted here: an administrator does that
+# explicitly with `python app.py reconcile-retakes` (dry run first), see docs/retakes.md.
+MIGRATION_V11 = [
+"ALTER TABLE course_outcomes ADD COLUMN IF NOT EXISTS retake_reason TEXT",
+"""UPDATE course_outcomes SET retake_reason = CASE WHEN grade_state='final' AND grade_pct < 50 THEN 'both' ELSE 'absence' END
+ WHERE outcome='retake' AND retake_reason IS NULL""",
+]
+
+
 def migrate(c):
     for statement in (MIGRATION + MIGRATION_V2 + MIGRATION_V3 + MIGRATION_V4 + MIGRATION_V5 + MIGRATION_V6
-                      + MIGRATION_V7 + MIGRATION_V8 + MIGRATION_V9 + MIGRATION_V10):
+                      + MIGRATION_V7 + MIGRATION_V8 + MIGRATION_V9 + MIGRATION_V10 + MIGRATION_V11):
         c.execute(statement)
 
 
@@ -869,6 +882,11 @@ def install(app, db, view, require, guard, now, audit, go):
         import performance as perf
         return perf.on_roster(c, offering_id, student_id)
 
+    def sync_retakes(c, u, student_ids=None):
+        """Pending/Enrolled status of retakes follows the real enrollment (see absence.sync_retakes)."""
+        import absence
+        absence.sync_retakes(c, now(), u['id'] if u else None, student_ids)
+
     def set_membership(c, student_id, group_id, timestamp):
         """Add or transfer a student. Returns 'added', 'transferred' or 'unchanged'."""
         st = c.execute("SELECT id FROM users WHERE id=%s AND role='student' AND NOT blocked", (student_id,)).fetchone()
@@ -883,6 +901,7 @@ def install(app, db, view, require, guard, now, audit, go):
             c.execute('UPDATE group_memberships SET until_at=%s WHERE id=%s', (timestamp, cur['id']))
         c.execute('INSERT INTO group_memberships(student_id,group_id,group_code_snapshot,since_at) VALUES(%s,%s,%s,%s)',
                   (student_id, group_id, grp['group_code'], timestamp))
+        sync_retakes(c, None, [student_id])        # the new group's section of a subject to repeat counts as the retake
         return 'transferred' if cur else 'added'
 
     def current_semester(c):
@@ -1163,6 +1182,7 @@ def install(app, db, view, require, guard, now, audit, go):
                     do_audit(c, u, 'offering.created', row['id'],
                              '%s / %s / %s / %s' % (subject['code'], grp['group_code'], sem['label'], t['full_name']))
                     created.append('%s → %s (%s)' % (subject['code'], grp['group_code'], t['full_name']))
+                sync_retakes(c, u)                 # group members who must repeat this subject are now enrolled in it
         except UniqueViolation:
             raise FormError(409, _('Course already exists for this subject, group and semester.'), back)
         notice(req, _('Course assigned: {items}.', items='; '.join(created)))
@@ -1235,6 +1255,7 @@ def install(app, db, view, require, guard, now, audit, go):
             if not row:
                 raise FormError(404, _('Course not found.'), '/academic/courses')
             do_audit(c, u, 'offering.' + ('archived' if status == 'archived' else 'restored'), offering_id)
+            sync_retakes(c, u)
         notice(req, (_('Course archived. Its grades remain in history.') if status == 'archived' else _('Course restored.')))
         return go('/academic/courses')
 
@@ -1263,9 +1284,15 @@ def install(app, db, view, require, guard, now, audit, go):
         if same:
             raise FormError(409, _('{name} is already enrolled in {course} for {semester} (section {group}). Withdraw that enrollment first; a student takes a subject only once per semester.', name=st['full_name'], course=o['subject_code'], semester=o['label'], group=same['group_code_snapshot']), back)
         if perf.on_roster(c, offering_id, student_id):
+            sync_retakes(c, u, [student_id])
             return 'unchanged', '%s is already on the roster of %s through group %s.' % (
                 st['full_name'], course, o['group_code_snapshot'])
         import schedule as sch
+        import absence
+        # A student who must repeat this subject: the enrollment is the retake (linked to the earlier attempt).
+        owed = absence.pending_retake(c, student_id, o['subject_id'], o['start_date'])
+        if owed and source == 'individual':
+            source, note = 'retake', (note or 'Retake of %s (%s)' % (owed['code'], owed['label']))
         clash = sch.student_conflicts(c, student_id, offering_id)
         if clash:
             raise FormError(409, _('{name} cannot be enrolled in {course}: {conflicts}', name=st['full_name'], course=course, conflicts=sch.describe_conflicts(clash)), back)
@@ -1279,6 +1306,11 @@ def install(app, db, view, require, guard, now, audit, go):
             return 'unchanged', '%s is already enrolled in %s for %s.' % (st['full_name'], o['subject_code'], o['label'])
         do_audit(c, u, 'enrollment.created', row['id'], '%s → %s%s' % (st['full_name'], course,
                                                                      ' (%s)' % source if source != 'individual' else ''))
+        sync_retakes(c, u, [student_id])
+        if owed:
+            return 'created', _('{name} enrolled in {course} as a retake of {code} ({semester}). The retake is now Enrolled; '
+                                'the earlier attempt and its grades are kept.', name=st['full_name'], course=course,
+                                code=owed['code'], semester=owed['label'])
         return 'created', '%s enrolled in %s. Their academic group and other courses are unchanged.' % (st['full_name'], course)
 
     app.state.enroll_student = enroll_student
@@ -1321,9 +1353,9 @@ def install(app, db, view, require, guard, now, audit, go):
                 raise FormError(409, _('{name} cannot return to the section of their own group: {conflicts}', name=e['full_name'], conflicts=sch.describe_conflicts(clash)), back)
             c.execute("UPDATE course_enrollments SET status='withdrawn',ended_at=%s,ended_by=%s WHERE id=%s",
                       (now(), u['id'], enrollment_id))
-            # A retake placement that is withdrawn goes back to "pending" so the admin can place the student again.
-            c.execute("UPDATE retake_enrollments SET status='pending',to_offering_id=NULL,to_enrollment_id=NULL,"
-                      "enrolled_by=NULL,enrolled_at=NULL WHERE to_enrollment_id=%s", (enrollment_id,))
+            # A retake placement that is withdrawn goes back to "pending" (unless the student is still on another
+            # section of the subject, e.g. their own group's), so the admin can place the student again.
+            sync_retakes(c, u, [e['student_id']])
             do_audit(c, u, 'enrollment.withdrawn', enrollment_id, '%s from %s · %s' % (e['full_name'], e['code'],
                                                                                     e['group_code_snapshot']))
         notice(req, _('{name} withdrawn from {code} · {group}. Grades and attendance recorded here are kept.', name=e['full_name'], code=e['code'], group=e['group_code_snapshot']))
@@ -1561,6 +1593,7 @@ def install(app, db, view, require, guard, now, audit, go):
             if not row:
                 raise FormError(404, _('The student is not in a group.'), '/academic/groups')
             do_audit(c, u, 'group.member_removed', student_id, 'group #%s' % row['group_id'])
+            sync_retakes(c, u, [student_id])
         notice(req, _('Student removed from the group. Their grades are kept.'))
         return go('/academic/groups?g=%s' % row['group_id'])
 
@@ -1610,6 +1643,7 @@ def install(app, db, view, require, guard, now, audit, go):
             # Free the code for reuse; snapshots keep the original code on memberships and courses.
             c.execute("UPDATE academic_groups SET deleted_at=%s,group_code=group_code||'~deleted-'||id WHERE id=%s", (t, group_id))
             do_audit(c, u, 'group.deleted', group_id, row['group_code'])
+            sync_retakes(c, u)
         notice(req, _('Group {group} deleted. Its courses were archived; all grades remain in history.', group=row['group_code']))
         return go('/academic/groups')
 
@@ -1767,11 +1801,16 @@ def install(app, db, view, require, guard, now, audit, go):
                     FROM course_enrollments e JOIN users st ON st.id=e.student_id LEFT JOIN users cb ON cb.id=e.created_by
                     LEFT JOIN users eb ON eb.id=e.ended_by WHERE e.offering_id=%s ORDER BY e.status, e.id DESC''',
                                         (offering_id,)).fetchall()
+                # Students who must repeat this subject (pending retake from an earlier semester) are listed first.
                 candidates = c.execute('''SELECT u.id,u.full_name,u.email,
                     (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
-                       WHERE m.student_id=u.id AND m.until_at IS NULL) home_group
+                       WHERE m.student_id=u.id AND m.until_at IS NULL) home_group,
+                    EXISTS (SELECT 1 FROM retake_enrollments rt JOIN course_outcomes oc ON oc.id=rt.outcome_id
+                       JOIN semesters rs ON rs.id=oc.semester_id WHERE rt.student_id=u.id AND rt.subject_id=%s
+                       AND rt.status='pending' AND oc.superseded_at IS NULL AND rs.start_date < %s) retake_pending
                     FROM users u WHERE u.role='student' AND NOT u.blocked AND NOT (u.id=ANY(%s))
-                    ORDER BY u.full_name, u.id''', (list(roster_ids),)).fetchall()
+                    ORDER BY retake_pending DESC, u.full_name, u.id''',
+                                       (o['subject_id'], o['start_date'], list(roster_ids))).fetchall()
             teacher_history = c.execute('''SELECT h.*,ot.full_name old_name,nt.full_name new_name FROM teacher_assignments_history h
                 LEFT JOIN users ot ON ot.id=h.old_teacher_id LEFT JOIN users nt ON nt.id=h.new_teacher_id
                 WHERE h.offering_id=%s ORDER BY h.id DESC''', (offering_id,)).fetchall()

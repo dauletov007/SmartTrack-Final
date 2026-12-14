@@ -559,6 +559,7 @@ dialog.modal[open]{animation:pop .14s ease-out}
 .ai-send:disabled{opacity:.45;cursor:not-allowed}
 .ai-note{margin:0;text-align:center}
 @media (max-width:720px){.ai-chat{height:calc(100vh - var(--top-h) - 150px)}.ai-bubble{max-width:90%}.ai-head{align-items:flex-start}}
+.retake-bad{color:var(--bad);font-weight:650}
 /* Assessment comparison: legend, wide/compact chart, tap tooltip */
 .chart-legend{display:flex;flex-wrap:wrap;gap:6px 16px;padding:2px 0 8px;font-size:12.5px;color:var(--text-2)}
 .chart-key{display:inline-flex;align-items:center;gap:6px}

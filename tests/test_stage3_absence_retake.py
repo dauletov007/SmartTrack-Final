@@ -155,14 +155,14 @@ def test_below_at_and_above_the_threshold_and_correction_recalculates(clean):
         assert 'Retake required' in text or 'retake' in text.lower(), (who, url)
     assert '33.33%' in Session('pat@test.io').get('/academic/parent/%d?tab=attendance' % w.ada).text
     assert '33.33%' in ada.get('/academic/offering/%d?tab=attendance' % o).text
-    assert 'Retake required' in ada.get('/dashboard').text
+    # While the semester is open the warning reads "At risk of retake"; "Retake required" is recorded at close.
+    assert 'At risk of retake' in ada.get('/dashboard').text and 'Retake required' not in ada.get('/dashboard').text
     # Correcting one absence to Present (10 h -> 9 h) clears the in-progress retake immediately.
     ok(w.mark(tenth['id'], {w.ada: 'present'}, who='ola@test.io'))
     a = figures(o, w.ada)
     assert a['percent'] == '30%' and not a['retake']
-    assert 'Retake required' not in ada.get('/academic/my-attendance').text
-    assert 'Retake required' not in ada.get('/dashboard').text
-    assert 'Retake required' not in Session('pat@test.io').get('/dashboard').text
+    for text in (ada.get('/academic/my-attendance').text, ada.get('/dashboard').text, Session('pat@test.io').get('/dashboard').text):
+        assert 'Retake required' not in text and 'At risk of retake' not in text
     # Correcting it back to Absent restores the requirement; Excused does not count at all.
     ok(w.mark(tenth['id'], {w.ada: 'absent'}, who='ola@test.io'))
     assert figures(o, w.ada)['retake']
@@ -315,29 +315,34 @@ def test_correction_clears_retake_then_close_records_outcome_and_retake_enrollme
     with app.db() as c:
         assert absence.credits_earned(c, w.ada) == 0 and absence.credits_earned(c, w.ben) == Decimal('4.0')
     assert 'Retake required' in Session('pat@test.io').get('/dashboard').text
-    # Admin list; permissions.
+    # Admin list (read-only monitoring); permissions.
     page = w.admin.get('/academic/retakes').text
-    assert 'Ada Student' in page and 'Ben Student' not in page and '33.33%' in page and 'No later semester exists yet' in page
+    assert 'Ada Student' in page and 'Ben Student' not in page and '33.33%' in page and 'Excessive absence' in page
+    assert 'Pending' in page and '<form method="post"' not in page.split('id="retake-table"')[1]     # no actions in rows
     for who in ('ola@test.io', 'ada@test.io', 'pat@test.io'):
         assert Session(who).get('/academic/retakes').status_code == 403
-        assert Session(who).post('/academic/retakes/enroll', {'retake_id': 1, 'offering_id': 1}).status_code == 403
+        assert Session(who).post('/academic/enrollment', {'offering_id': 1, 'student_id': w.ada}).status_code == 403
+    # The old per-row enroll action is gone: enrollment happens only in the normal course enrollment.
+    # (an unknown /academic POST is answered like any 404 there: a redirect back with a notice, nothing written)
+    gone = w.admin.client.post('/academic/retakes/enroll', data={'retake_id': 1, 'offering_id': 1}, follow_redirects=False)
+    assert gone.status_code == 303 and q1('SELECT status FROM retake_enrollments')['status'] == 'pending'
+    assert 'Not Found' in w.admin.get(gone.headers['location']).text     # shows (and clears) the notice
     rid = ids('retake_enrollments')[0]
-    e = err(w.admin.submit('/academic/retakes/enroll', {'retake_id': rid, 'offering_id': w.phys1}, referer='/academic/retakes'))
-    assert 'No later semester exists yet' in e and q1('SELECT status FROM retake_enrollments')['status'] == 'pending'
-    # Next semester without an offering of the subject: pending, with the reason.
+    # Next semester without an offering of the subject: still pending.
     spring = next_semester(w)
-    assert 'No offering of PHYS101 exists in Spring Test' in w.admin.get('/academic/retakes').text
-    assert 'Choose an offering of PHYS101' in err(w.admin.submit('/academic/retakes/enroll', {'retake_id': rid, 'offering_id': w.phys1},
-                                                                  referer='/academic/retakes'))
-    # An offering becomes available (another group's section): enroll the student without moving them or losing grades.
+    assert q1('SELECT status FROM retake_enrollments')['status'] == 'pending'
+    # An offering becomes available (another group's section): the admin enrolls the student there in the course
+    # enrollment; the retake is detected and linked, without moving the student or losing grades.
     ok(w.admin.submit('/academic/offering', {'subject_id': w.phys, 'semester_id': spring, 'group_id': w.g2, 'teacher_id': w.nora},
                       referer='/academic/courses'))
     new_off = ids('course_offerings')[-1]
-    assert 'Enroll in Spring Test' in w.admin.get('/academic/retakes').text
-    ok(w.admin.submit('/academic/retakes/enroll', {'retake_id': rid, 'offering_id': new_off}, referer='/academic/retakes'))
+    dialog = w.admin.get('/academic/offering/%d?tab=students' % new_off).text
+    assert 'Ada Student' in dialog and 'retake pending' in dialog                     # marked in the Enroll student list
+    assert 'as a retake of PHYS101 (Autumn Test)' in ok(w.admin.submit('/academic/enrollment', {'offering_id': new_off, 'student_id': w.ada},
+                                                                         referer='/academic/offering/%d?tab=students' % new_off))[3]
     # Retries never duplicate anything.
-    assert 'already enrolled' in ok(w.admin.submit('/academic/retakes/enroll', {'retake_id': rid, 'offering_id': new_off},
-                                                   referer='/academic/retakes'))[3]
+    assert 'already enrolled' in ok(w.admin.submit('/academic/enrollment', {'offering_id': new_off, 'student_id': w.ada},
+                                                   referer='/academic/offering/%d?tab=students' % new_off))[3]
     assert len(q('SELECT * FROM retake_enrollments')) == 1 and len(q("SELECT * FROM course_enrollments WHERE status='active'")) == 1
     enr = q1('SELECT * FROM course_enrollments')
     assert enr['source'] == 'retake' and enr['student_id'] == w.ada and enr['offering_id'] == new_off
@@ -434,7 +439,7 @@ def test_reports_and_comparison_use_the_same_absence(clean):
     report = {'title': 'T', 'kind': 'group', 'subject': 'IS-2401', 'semester': 'Autumn', 'generated': datetime(2026, 9, 3), 'scope': 's',
               'entries': [({'full_name': 'Ada Student', 'email': 'ada@test.io'}, rec)], 'group_summary': gs}
     assert reports.build_pdf(report).startswith(b'%PDF-') and reports.build_xlsx(report)[:2] == b'PK'
-    assert reports.absence_text(next(cr for cr in rec['courses'] if cr['offering']['id'] == o)['absence']) == '33.33% · 10 of 30 contact hours · Retake required'
+    assert reports.absence_text(next(cr for cr in rec['courses'] if cr['offering']['id'] == o)['absence']) == '33.33% · 10 of 30 contact hours · At risk of retake'   # open semester
     w.assign(w.phys, w.g2, w.ola)
     page = Session('ola@test.io').get('/academic/teacher/compare?semester=%d&group=%d&group=%d' % (w.sem, w.g1, w.g2))
     assert page.status_code == 200 and 'Absence' in page.text

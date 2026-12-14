@@ -22,10 +22,18 @@ Outcomes
   * Closing a semester records one course_outcomes row per student and course (absence figures, numeric grade, final
     outcome, credits). The record is what everyone sees afterwards. Reopening the semester supersedes the rows (kept as
     history); closing again records them anew.
-  * Retake required = the whole subject must be repeated, whatever the grade. The numeric grade stays visible next to the
-    outcome. Credits are earned only by a successful (passed, no retake) attempt, and a subject's credits are earned once.
-  * An admin enrolls the student in a same-subject offering of the next semester. The retake row links the old attempt to the
-    new enrollment (one row per recorded outcome, so no duplicates); the new offering starts with its own grades and attendance.
+  * Retake required (recorded when the semester closes) = the whole subject must be repeated. Reasons:
+      absence  - absence strictly above 30 % of a confirmed schedule (30.00 % is allowed)
+      grade    - confirmed final course grade (Pre-Final 60 % + Final Exam 40 %) strictly below 50 % (50.00 % passes)
+      both     - both at once (still one retake record)
+    Missing or provisional grades never cause a grade retake. Exact Decimal values are compared, never rounded figures.
+    The numeric grade stays visible next to the outcome. Credits are earned only by a successful (passed, no retake)
+    attempt, and a subject's credits are earned once.
+  * While the semester is open, absence above 30 % shows "At risk of retake"; it becomes "Retake required" when recorded.
+  * Enrollment is done in the normal course enrollment (course page -> Students, or the group's section of the subject).
+    sync_retakes() links a pending retake to the student's place in an active offering of the same subject in a later
+    semester (status Enrolled) and returns it to Pending when that place ends. One retake row per recorded outcome, so no
+    duplicates; the new offering starts with its own grades and attendance.
 """
 from decimal import Decimal
 
@@ -38,12 +46,27 @@ from academic import FormError, writable_reason
 LIMIT_PCT = Decimal('30')
 STATE_LABELS = {'not_set': N_('Schedule not set'), 'incomplete': N_('Schedule incomplete')}
 OUTCOME_LABELS = {'retake': N_('Retake required'), 'passed': N_('Passed'), 'failed': N_('Failed'), 'no_final': N_('No final grade')}
+REASON_LABELS = {'absence': N_('Excessive absence'), 'grade': N_('Low grade'), 'both': N_('Excessive absence and low grade')}
+STATUS_LABELS = {'pending': N_('Pending'), 'enrolled': N_('Enrolled')}
 
 
 # ---------------------------------------------------------------- pure rules
 def retake_exceeded(missed, total):
     """Exact test of 'more than 30 %' (no rounding)."""
     return total > 0 and missed * 10 > total * 3
+
+
+def grade_failed(grade_state, grade_pct):
+    """A confirmed final course grade strictly below 50 %. Missing or provisional grades never count as failed."""
+    return grade_state == 'final' and grade_pct is not None and Decimal(grade_pct) < perf.PASS_THRESHOLD
+
+
+def retake_reason(absence_exceeded, grade_state, grade_pct):
+    """'absence', 'grade', 'both' or None."""
+    low = grade_failed(grade_state, grade_pct)
+    if absence_exceeded and low:
+        return 'both'
+    return 'absence' if absence_exceeded else ('grade' if low else None)
 
 
 def fmt_hours(minutes):
@@ -77,11 +100,13 @@ def evaluate(total, missed, confirmed, planned_minutes=None):
 
 def finish(a):
     """Add the display texts shared by every page."""
+    # Recorded at semester close -> "Retake required"; still open -> "At risk of retake" (it can still change).
+    a['retake_label'] = _('Retake required') if a.get('recorded') else _('At risk of retake')
     if a['state'] == 'calculated':
         a['percent'] = fmt_ratio(a['missed'], a['total'])
         a['hours'] = _('{missed} of {total} contact hours', missed=fmt_hours(a['missed']), total=fmt_hours(a['total']))
         a['text'] = _('Absence {percent} · {hours}', percent=a['percent'], hours=a['hours'])
-        a['label'] = _('Retake required') if a['retake'] else _('Within the 30% limit')
+        a['label'] = a['retake_label'] if a['retake'] else _('Within the 30% limit')
     else:
         a['percent'] = None
         a['label'] = _(STATE_LABELS[a['state']])
@@ -100,7 +125,8 @@ def pool(results):
     out = evaluate(total, missed, True)
     out['retake'] = any(a['retake'] for a in calc)           # the flag is per course, never pooled
     out['retakes'] = sum(1 for a in calc if a['retake'])
-    return out
+    out['recorded'] = any(a.get('recorded') and a['retake'] for a in calc)
+    return finish(out)
 
 
 # ---------------------------------------------------------------- database reads
@@ -203,10 +229,12 @@ def record_outcomes(c, semester_id, actor_id, ts):
             if not perf.on_roster(c, o['id'], st['id']):
                 continue
             a = cr['absence']
-            if a['retake']:
+            # cr['percent'] is the exact Decimal course grade (never the rounded display value).
+            reason = retake_reason(a['retake'], cr['state'], cr['percent'])
+            if reason:
                 outcome = 'retake'
             elif cr['state'] == 'final':
-                outcome = 'passed' if cr['passed'] else 'failed'
+                outcome = 'passed'
             else:
                 outcome = 'no_final'
             subject = c.execute('SELECT credits FROM subjects WHERE id=%s', (o['subject_id'],)).fetchone()
@@ -214,11 +242,13 @@ def record_outcomes(c, semester_id, actor_id, ts):
                 '''SELECT 1 FROM course_outcomes WHERE student_id=%s AND subject_id=%s AND credits_earned
                    AND superseded_at IS NULL AND offering_id<>%s''', (st['id'], o['subject_id'], o['id'])).fetchone()
             row = c.execute('''INSERT INTO course_outcomes(offering_id,student_id,subject_id,semester_id,absence_state,missed_minutes,
-                    total_minutes,retake_required,grade_state,grade_pct,grade_passed,outcome,credits,credits_earned,recorded_at,recorded_by)
-                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (offering_id, student_id)
+                    total_minutes,retake_required,grade_state,grade_pct,grade_passed,outcome,retake_reason,credits,credits_earned,
+                    recorded_at,recorded_by)
+                VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (offering_id, student_id)
                 WHERE superseded_at IS NULL DO NOTHING RETURNING id''',
                             (o['id'], st['id'], o['subject_id'], semester_id, a['state'], a['missed'], a['total'], a['retake'],
-                             cr['state'], cr['percent'], cr['passed'], outcome, subject['credits'], earned, ts, actor_id)).fetchone()
+                             cr['state'], cr['percent'], cr['passed'], outcome, reason, subject['credits'], earned, ts,
+                             actor_id)).fetchone()
             if row:
                 counts['outcomes'] += 1
                 if outcome == 'retake':
@@ -226,7 +256,81 @@ def record_outcomes(c, semester_id, actor_id, ts):
                         VALUES(%s,%s,%s,%s,%s) ON CONFLICT (outcome_id) DO NOTHING''',
                               (row['id'], st['id'], o['subject_id'], o['id'], ts))
                     counts['retakes'] += 1
+    # A student already placed in a later offering of the subject is shown as Enrolled straight away.
+    sync_retakes(c, ts, actor_id, [st['id'] for st in students])
     return counts
+
+
+def sync_retakes(c, ts, actor_id=None, student_ids=None):
+    """Keep retake status in step with real enrollment. Never enrolls anyone.
+
+    Pending  -> Enrolled when the student is on the roster of an active offering of the same subject (matched by student
+                and subject id) in a semester that starts after the failed one and is not closed.
+    Enrolled -> Pending when that place has ended (withdrawn, group change) while its semester is still open.
+    Returns the number of rows changed."""
+    where, params = '', {}
+    if student_ids is not None:
+        where, params = ' AND rt.student_id=ANY(%(ids)s)', {'ids': list(student_ids) or [0]}
+    changed = 0
+    rows = c.execute('''SELECT rt.id, rt.status, rt.student_id, rt.subject_id, rt.to_offering_id, s.start_date, ts.status to_sem_status
+        FROM retake_enrollments rt JOIN course_outcomes oc ON oc.id=rt.outcome_id JOIN semesters s ON s.id=oc.semester_id
+        LEFT JOIN course_offerings tto ON tto.id=rt.to_offering_id LEFT JOIN semesters ts ON ts.id=tto.semester_id
+        WHERE rt.status IN ('pending','enrolled') AND oc.superseded_at IS NULL''' + where + ' ORDER BY rt.id FOR UPDATE OF rt',
+                     params).fetchall()
+    for r in rows:
+        if r['status'] == 'enrolled':
+            if r['to_sem_status'] == 'closed' or perf.on_roster(c, r['to_offering_id'], r['student_id']):
+                continue
+            c.execute("UPDATE retake_enrollments SET status='pending',to_offering_id=NULL,to_enrollment_id=NULL,"
+                      "enrolled_by=NULL,enrolled_at=NULL WHERE id=%s", (r['id'],))
+            changed += 1
+            continue
+        for o in c.execute('''SELECT o.id FROM course_offerings o JOIN semesters s ON s.id=o.semester_id
+                WHERE o.subject_id=%s AND o.status='active' AND s.status<>'closed' AND s.start_date > %s
+                ORDER BY s.start_date, o.id''', (r['subject_id'], r['start_date'])).fetchall():
+            if perf.on_roster(c, o['id'], r['student_id']):
+                e = c.execute("SELECT id FROM course_enrollments WHERE offering_id=%s AND student_id=%s AND status='active'",
+                              (o['id'], r['student_id'])).fetchone()
+                c.execute("UPDATE retake_enrollments SET status='enrolled',to_offering_id=%s,to_enrollment_id=%s,enrolled_by=%s,"
+                          "enrolled_at=%s WHERE id=%s", (o['id'], e['id'] if e else None, actor_id, ts, r['id']))
+                changed += 1
+                break
+    return changed
+
+
+def pending_retake(c, student_id, subject_id, semester_start):
+    """The student's pending retake of this subject from a semester before `semester_start`, or None."""
+    return c.execute('''SELECT rt.id, sub.code, s.label FROM retake_enrollments rt JOIN course_outcomes oc ON oc.id=rt.outcome_id
+        JOIN semesters s ON s.id=oc.semester_id JOIN subjects sub ON sub.id=rt.subject_id
+        WHERE rt.student_id=%s AND rt.subject_id=%s AND rt.status='pending' AND oc.superseded_at IS NULL AND s.start_date < %s
+        ORDER BY s.start_date LIMIT 1''', (student_id, subject_id, semester_start)).fetchone()
+
+
+def reconcile_history(c, ts, apply=False):
+    """Older closed semesters recorded a final grade below 50 % as 'failed' (no retake). Record those as retakes with
+    reason 'grade', create their retake rows and link any existing later enrollment. Grades, attendance, credits and
+    the outcome's figures are not changed. Idempotent: a second run finds nothing. With apply=False the caller rolls back."""
+    rows = c.execute('''SELECT oc.id, oc.student_id, oc.subject_id, oc.offering_id, oc.grade_state, oc.grade_pct
+        FROM course_outcomes oc WHERE oc.superseded_at IS NULL AND oc.outcome='failed' ''').fetchall()
+    found = {'outcomes': 0, 'retakes': 0, 'linked': 0}
+    touched = set()
+    for r in rows:
+        if not grade_failed(r['grade_state'], r['grade_pct']):
+            continue
+        c.execute("UPDATE course_outcomes SET outcome='retake', retake_reason='grade' WHERE id=%s", (r['id'],))
+        found['outcomes'] += 1
+        new = c.execute('''INSERT INTO retake_enrollments(outcome_id,student_id,subject_id,from_offering_id,created_at)
+            VALUES(%s,%s,%s,%s,%s) ON CONFLICT (outcome_id) DO NOTHING RETURNING id''',
+                        (r['id'], r['student_id'], r['subject_id'], r['offering_id'], ts)).fetchone()
+        if new:
+            found['retakes'] += 1
+        touched.add(r['student_id'])
+    if touched:
+        found['linked'] = sync_retakes(c, ts, None, sorted(touched))
+    if apply and found['outcomes']:
+        c.execute('INSERT INTO audit(actor_id,action,target_id,created_at,details) VALUES(NULL,%s,NULL,%s,%s)',
+                  ('retake.reconciled', ts, '%d closed outcome(s) with a final grade below 50%% recorded as retakes' % found['outcomes']))
+    return found
 
 
 def reopen_blocker(c, semester_id):
@@ -307,12 +411,20 @@ def install_absence(app, db, view, require, guard, now, audit, go):
         return go(back)
 
     @app.get('/academic/retakes')
-    def retakes_page(req: Request):
+    def retakes_page(req: Request, semester: int = 0, group: int = 0, reason: str = '', status: str = '', q: str = ''):
+        """Read-only monitoring of required retakes. Enrollment happens in the normal course enrollment."""
         require(req, 'admin')
+        reason = reason if reason in REASON_LABELS else ''
+        status = status if status in STATUS_LABELS else ''
+        q = q.strip()[:100]
         with db() as c:
-            rows = c.execute('''SELECT rt.id, rt.status, rt.to_offering_id, rt.student_id, rt.subject_id, rt.from_offering_id,
-                    oc.missed_minutes, oc.total_minutes, oc.grade_pct, oc.grade_state, oc.grade_passed, oc.semester_id,
-                    st.full_name, st.email, sub.code, sub.name, sub.credits, s.label, s.start_date,
+            sync_retakes(c, now())          # safety net: status always matches the real enrollment
+            rows = c.execute('''SELECT rt.id, rt.status, rt.student_id, rt.subject_id,
+                    oc.missed_minutes, oc.total_minutes, oc.absence_state, oc.retake_required, oc.grade_pct, oc.grade_state,
+                    oc.semester_id, COALESCE(oc.retake_reason, 'absence') reason, COALESCE(oc.credits, sub.credits) credits,
+                    st.full_name, st.email, sub.code, sub.name, s.label, s.start_date,
+                    (SELECT g.id FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
+                       WHERE m.student_id=rt.student_id AND m.until_at IS NULL) group_id,
                     (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
                        WHERE m.student_id=rt.student_id AND m.until_at IS NULL) home_group,
                     no.group_code_snapshot to_group, ns.label to_label
@@ -321,71 +433,28 @@ def install_absence(app, db, view, require, guard, now, audit, go):
                 JOIN semesters s ON s.id=oc.semester_id
                 LEFT JOIN course_offerings no ON no.id=rt.to_offering_id LEFT JOIN semesters ns ON ns.id=no.semester_id
                 WHERE rt.status<>'void' AND oc.superseded_at IS NULL
-                ORDER BY (rt.status='enrolled'), s.start_date DESC, st.full_name''').fetchall()
-            sems = {}
-            items = []
-            for r in rows:
-                a = finish({'state': 'calculated', 'total': r['total_minutes'], 'missed': r['missed_minutes'], 'planned': None,
-                            'ratio': None, 'retake': True})
-                nxt, offerings, why = None, [], None
-                if r['status'] == 'pending':
-                    if r['semester_id'] not in sems:
-                        sem = c.execute('SELECT * FROM semesters WHERE id=%s', (r['semester_id'],)).fetchone()
-                        sems[r['semester_id']] = (sem, next_semester(c, sem))
-                    sem, nxt = sems[r['semester_id']]
-                    if not nxt:
-                        why = _('No later semester exists yet. Create the next semester and assign {code}; the retake stays pending.', code=r['code'])
-                    elif nxt['status'] == 'closed':
-                        why = _('The next semester ({semester}) is closed, so nobody can be enrolled. The retake stays pending.', semester=nxt['label'])
-                    else:
-                        offerings = c.execute('''SELECT o.id, o.group_code_snapshot, t.full_name teacher
-                            FROM course_offerings o LEFT JOIN users t ON t.id=o.teacher_id
-                            WHERE o.subject_id=%s AND o.semester_id=%s AND o.status='active' AND o.group_id IS NOT NULL
-                            ORDER BY o.group_code_snapshot''', (r['subject_id'], nxt['id'])).fetchall()
-                        if not offerings:
-                            why = _('No offering of {code} exists in {semester}. Assign the subject to a group there; the retake stays pending.',
-                                    code=r['code'], semester=nxt['label'])
-                items.append(dict(r, absence=a, next=nxt, offerings=offerings, why=why))
-        return view(req, 'retakes', heading=_('Retakes'), items=items)
-
-    @app.post('/academic/retakes/enroll')
-    def enroll_retake(req: Request, retake_id: int = Form(...), offering_id: int = Form(0), csrf_token: str = Form(...)):
-        guard(req, csrf_token)
-        u = require(req, 'admin')
-        back = '/academic/retakes'
-        with db() as c:
-            rt = c.execute('''SELECT rt.*, oc.semester_id, oc.superseded_at, st.full_name, sub.code FROM retake_enrollments rt
-                JOIN course_outcomes oc ON oc.id=rt.outcome_id JOIN users st ON st.id=rt.student_id
-                JOIN subjects sub ON sub.id=rt.subject_id WHERE rt.id=%s FOR UPDATE OF rt''', (retake_id,)).fetchone()
-            if not rt or rt['status'] == 'void' or rt['superseded_at'] is not None:
-                raise FormError(404, _('This retake requirement no longer applies.'), back)
-            if rt['status'] == 'enrolled':
-                notice(req, _('{name} is already enrolled in the retake of {code}.', name=rt['full_name'], code=rt['code']))
-                return go(back)
-            sem = c.execute('SELECT * FROM semesters WHERE id=%s', (rt['semester_id'],)).fetchone()
-            nxt = next_semester(c, sem)
-            if not nxt:
-                raise FormError(409, _('No later semester exists yet. Create the next semester and assign {code}; the retake stays pending.', code=rt['code']), back)
-            if nxt['status'] == 'closed':
-                raise FormError(409, _('The next semester ({semester}) is closed. The retake stays pending.', semester=nxt['label']), back)
-            o = c.execute('''SELECT o.*, g.deleted_at group_deleted FROM course_offerings o LEFT JOIN academic_groups g ON g.id=o.group_id
-                WHERE o.id=%s AND o.subject_id=%s AND o.semester_id=%s AND o.status='active' ''',
-                          (offering_id, rt['subject_id'], nxt['id'])).fetchone()
-            if not o or o['group_id'] is None or o['group_deleted']:
-                raise FormError(409, _('Choose an offering of {code} in {semester}. If there is none, assign the subject to a group first; the retake stays pending.', code=rt['code'], semester=nxt['label']), back)
-            if perf.on_roster(c, o['id'], rt['student_id']):
-                enrollment_id = None
-                text = _('{name} is already on the roster of {code} · {group} through their group; linked to the retake.',
-                         name=rt['full_name'], code=rt['code'], group=o['group_code_snapshot'])
-            else:
-                enroll = req.app.state.enroll_student
-                _ignored, text = enroll(c, u, o['id'], rt['student_id'], back, source='retake',
-                                 note='Retake of %s (%s)' % (rt['code'], sem['label']))
-                enrollment_id = c.execute("SELECT id FROM course_enrollments WHERE offering_id=%s AND student_id=%s AND status='active'",
-                                          (o['id'], rt['student_id'])).fetchone()['id']
-            c.execute("UPDATE retake_enrollments SET status='enrolled',to_offering_id=%s,to_enrollment_id=%s,enrolled_by=%s,"
-                      "enrolled_at=%s WHERE id=%s", (o['id'], enrollment_id, u['id'], now(), retake_id))
-            audit(c, u['id'], 'retake.enrolled', retake_id, '%s → %s · %s (%s)' % (rt['full_name'], rt['code'],
-                                                                                o['group_code_snapshot'], nxt['label']))
-        notice(req, text + ' ' + _('The previous attempt and its grades are kept.'))
-        return go(back)
+                ORDER BY (rt.status='enrolled'), s.start_date DESC, st.full_name, sub.code''').fetchall()
+            semesters = c.execute('''SELECT DISTINCT s.id, s.label, s.start_date FROM retake_enrollments rt
+                JOIN course_outcomes oc ON oc.id=rt.outcome_id JOIN semesters s ON s.id=oc.semester_id
+                WHERE rt.status<>'void' AND oc.superseded_at IS NULL ORDER BY s.start_date DESC''').fetchall()
+            groups = c.execute('SELECT id, group_code FROM academic_groups WHERE deleted_at IS NULL ORDER BY group_code').fetchall()
+        needle = q.casefold()
+        items = []
+        for r in rows:
+            if (semester and r['semester_id'] != semester) or (group and r['group_id'] != group) \
+                    or (reason and r['reason'] != reason) or (status and r['status'] != status):
+                continue
+            if needle and needle not in r['full_name'].casefold() and needle not in r['email'].casefold():
+                continue
+            calc = r['absence_state'] == 'calculated' and r['total_minutes'] > 0
+            a = finish({'state': 'calculated', 'total': r['total_minutes'], 'missed': r['missed_minutes'], 'planned': None,
+                        'ratio': None, 'retake': retake_exceeded(r['missed_minutes'], r['total_minutes']), 'recorded': True}) if calc else None
+            items.append(dict(r, absence=a, absence_over=bool(a and a['retake']),
+                              grade_final=r['grade_state'] == 'final' and r['grade_pct'] is not None,
+                              grade_low=grade_failed(r['grade_state'], r['grade_pct'])))
+        summary = {'total': len(items), 'pending': sum(1 for i in items if i['status'] == 'pending'),
+                   'enrolled': sum(1 for i in items if i['status'] == 'enrolled'),
+                   'students': len({i['student_id'] for i in items})}
+        f = {'semester': semester, 'group': group, 'reason': reason, 'status': status, 'q': q}
+        return view(req, 'retakes', heading=_('Retakes'), items=items, summary=summary, f=f, semesters=semesters,
+                    groups=groups, reasons=REASON_LABELS, statuses=STATUS_LABELS)

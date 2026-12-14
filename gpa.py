@@ -80,8 +80,9 @@ def fmt_credits(value):
 def course_grade(cr):
     """(letter, points, reason) of one course attempt for GPA, or None when it is not finalized.
 
-    reason is '' for a normal final grade and 'attendance' when Retake required turns the result into F."""
-    if cr['outcome']['key'] == 'retake':
+    reason is '' for a normal final grade and 'attendance' when Retake required for absence turns the result into F.
+    A retake for a low grade alone keeps its own final letter (FX or F, both 0.00 points), exactly as before."""
+    if cr['outcome']['key'] == 'retake' and cr['outcome'].get('reason', 'absence') in ('absence', 'both', None):
         return 'F', POINTS['F'], 'attendance'
     if cr['state'] == 'final':
         letter = cr['letter'] or letter_for(cr['final_grade'])
