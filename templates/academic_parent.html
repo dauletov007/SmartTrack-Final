@@ -1,5 +1,5 @@
 {% extends 'app.html' %}{% import '_ui.html' as ui with context %}{% import '_perf.html' as pf %}
-{% set nav_active = {'grades': 'grades', 'attendance': 'attendance'}.get(tab, 'child') %}{% set page_title = child.full_name %}
+{% set nav_active = 'child' %}{% set page_title = child.full_name %}
 {% set base = '/academic/parent/%d' % child.id %}
 {% set keep = ('&semester=%d' % semester.id if semester else '') ~ ('&subject=%d' % subject if subject else '') %}
 {% block crumbs %}<a href="/dashboard">{{ _('Overview') }}</a><span class="sep">/</span><span class="here">{{child.full_name}}</span>{% endblock %}

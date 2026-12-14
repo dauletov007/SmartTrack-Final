@@ -42,9 +42,7 @@
   {%- set items = [
     ('overview',_('Overview'),'/dashboard','home', 0),
     ('child',_('Child Performance'), child_url ~ '?tab=courses','heart', 0),
-    ('grades',_('Grades'), child_url ~ '?tab=grades','chart', 0),
     ('schedule',_('Schedule'),'/academic/my-schedule','clock', 0),
-    ('attendance',_('Attendance'), child_url ~ '?tab=attendance','check-square', 0),
     ('assistant',_('AI Assistant'),'/assistant','sparkle', 0),
     ('profile',_('Profile'),'/profile','settings', 0)] -%}
 {%- else -%}{%- set items = [] -%}{%- endif -%}

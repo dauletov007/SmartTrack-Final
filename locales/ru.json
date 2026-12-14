@@ -1707,5 +1707,8 @@
  "{n}% remaining": "осталось {n}%",
  "The final grade in this subject is below 60%. Review the recent assessments together and contact {teacher}.": "Итоговая оценка по предмету ниже 60%. Просмотрите последние задания вместе и свяжитесь с преподавателем ({teacher}).",
  "The current (provisional) result in this subject is below 60%. Review the recent assessments together and contact {teacher}.": "Текущий (предварительный) результат по предмету ниже 60%. Просмотрите последние задания вместе и свяжитесь с преподавателем ({teacher}).",
- "the course teacher": "преподавателем курса"
+ "the course teacher": "преподавателем курса",
+ "Assessment Comparison by Subject": "Сравнение оценочных заданий по предметам",
+ "No assessment results in this semester yet": "В этом семестре пока нет результатов оценочных заданий",
+ "Results appear here once assessments are graded.": "Результаты появятся здесь, когда задания будут оценены."
 }

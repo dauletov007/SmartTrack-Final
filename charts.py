@@ -2,6 +2,7 @@
 
 bar_chart  — one bar per label, 0–100 scale, "N/A" for missing values.
 line_chart — one or more series over ordered points (e.g. assessment results over time).
+grouped_bar_chart — several series side by side per group (e.g. each assessment of each subject), 0–100 scale.
 Each chart also carries an accessible <title>/<desc> and a data-values attribute used by tests.
 """
 from html import escape
@@ -106,3 +107,65 @@ def line_chart(labels, series, title='', height=230):
         legend_x += 30 + 7 * len(name)
     parts.append('</svg>')
     return Markup(''.join(parts))
+
+
+def _plain(value):
+    v = dec(value)
+    if v is None:
+        return '—'
+    return format(v.quantize(dec('0.01')).normalize(), 'f')
+
+
+def grouped_bar_chart(groups, series, title='', width=960, height=250, compact=False):
+    """groups: list of (short_label, full_label). series: list of (name, colour, cells) where cells has one entry per
+    group: None when that group has no such assessment, {'pct': None} when it exists but is not graded yet, or
+    {'pct', 'score', 'max'}. A real 0 % is drawn as a thin bar with its label, never as a missing value."""
+    if not groups or not series:
+        return Markup('')
+    n, k = len(groups), len(series)
+    left, right, top, bottom = 36, 8, 20, 30
+    font = 10 if compact else 11
+    slot = max((width - left - right) / n, k * 14 + 16)
+    width = int(left + right + slot * n)
+    gap = 3 if compact else 4
+    bw = min(30.0 if compact else 52.0, (slot * (0.9 if compact else 0.72) - gap * (k - 1)) / k)
+    plot_h = height - top - bottom
+    y = lambda v: top + plot_h - float(v) / 100 * plot_h
+    label_room = bw + gap >= font * 2.3          # "100%" fits above the bar without touching its neighbour
+    values = []
+    parts = []
+    for tick in (0, 25, 50, 75, 100):
+        ty = y(tick)
+        parts.append('<line x1="%d" x2="%d" y1="%.1f" y2="%.1f" stroke="%s"/>' % (left, width - right, ty, ty, GRID))
+        parts.append('<text x="%d" y="%.1f" font-size="10" fill="%s" text-anchor="end">%d%%</text>' % (left - 5, ty + 3, MUTED, tick))
+    for gi, (short, full) in enumerate(groups):
+        cx = left + gi * slot + slot / 2
+        x0 = cx - (bw * k + gap * (k - 1)) / 2
+        for si, (name, colour, cells) in enumerate(series):
+            cell = cells[gi]
+            if cell is None:
+                continue
+            x = x0 + si * (bw + gap)
+            v = dec(cell.get('pct'))
+            if v is None:
+                tip = '%s · %s: %s' % (full, name, gettext('Not graded'))
+                values.append('%s|%s=—' % (short, name))
+                parts.append('<g data-tip="%s"><rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" fill="transparent"/>'
+                             '<text x="%.1f" y="%.1f" font-size="%d" fill="%s" text-anchor="middle">—</text><title>%s</title></g>'
+                             % (escape(tip), x, top, bw, plot_h, x + bw / 2, top + plot_h - 4, font, MUTED, escape(tip)))
+                continue
+            vv = max(0.0, min(100.0, float(v)))
+            h = max(top + plot_h - y(vv), 2.0)
+            tip = '%s · %s: %s (%s / %s)' % (full, name, fmt_pct(v), _plain(cell.get('score')), _plain(cell.get('max')))
+            values.append('%s|%s=%s' % (short, name, fmt_pct(v)))
+            parts.append('<rect x="%.1f" y="%.1f" width="%.1f" height="%.1f" rx="%.1f" fill="%s" data-tip="%s"><title>%s</title></rect>'
+                         % (x, top + plot_h - h, bw, h, min(4.0, bw / 3), colour, escape(tip), escape(tip)))
+            if label_room:
+                parts.append('<text x="%.1f" y="%.1f" font-size="%d" font-weight="600" fill="%s" text-anchor="middle">%d%%</text>'
+                             % (x + bw / 2, top + plot_h - h - 4, font - 1, INK, round(vv)))
+        parts.append('<text x="%.1f" y="%d" font-size="%d" fill="%s" text-anchor="middle"><title>%s</title>%s</text>'
+                     % (cx, height - bottom + 17, font, MUTED, escape(full), escape(_short(short, max(6, int(slot / (font * 0.62)))))))
+    head = ('<svg class="chart" viewBox="0 0 %d %d" role="img" data-values="%s" preserveAspectRatio="xMinYMin meet">'
+            '<title>%s</title><desc>%s</desc>' % (width, height, escape(';'.join(values)), escape(title),
+                                                  escape('; '.join(v.replace('|', ' · ') for v in values))))
+    return Markup(head + ''.join(parts) + '</svg>')

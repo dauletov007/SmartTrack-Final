@@ -246,3 +246,25 @@
   });
   fit(); update(); scroll();
 })();
+
+// Chart values on tap (phones have no hover): elements with data-tip inside a chart show a small tooltip.
+(function () {
+  var tip = null;
+  function hide() { if (tip) { tip.remove(); tip = null; } }
+  document.addEventListener('click', function (e) {
+    var t = e.target.closest && e.target.closest('.chart [data-tip]');
+    hide();
+    if (!t) return;
+    tip = document.createElement('div');
+    tip.className = 'chart-tip';
+    tip.setAttribute('role', 'status');
+    tip.textContent = t.getAttribute('data-tip');
+    document.body.appendChild(tip);
+    var r = t.getBoundingClientRect();
+    var left = Math.max(8, Math.min(r.left + r.width / 2 - tip.offsetWidth / 2, window.innerWidth - tip.offsetWidth - 8));
+    var top = r.top - tip.offsetHeight - 8;
+    tip.style.left = left + 'px';
+    tip.style.top = (top < 8 ? r.bottom + 8 : top) + 'px';
+  });
+  window.addEventListener('scroll', hide, { passive: true });
+})();

@@ -34,8 +34,10 @@ def test_sidebars_without_redundant_links():
     for kept in ("'Overview'", "'My Courses'", "'Reports'", "'Class Comparison'", "'Profile'"):
         assert kept in teacher
     parent = shell.split("role == 'parent'")[1].split('{%- else')[0]
-    for kept in ("'Child Performance'", "'Grades'", "'Attendance'", "'Profile'"):   # Stage 2 parent navigation
+    for kept in ("'Overview'", "'Child Performance'", "'Schedule'", "'AI Assistant'", "'Profile'"):   # parent navigation
         assert kept in parent
+    for gone in ("'Grades'", "'Attendance'"):                     # now only tabs inside Child Performance
+        assert gone not in parent
     student = shell.split("role == 'student'")[1].split('elif')[0]
     assert "'My Group'" not in student and '/academic/my-group' not in student
 
@@ -435,6 +437,10 @@ def test_teacher_navigation_and_parent_attendance_tab():
                                       'student_id': [w.s1, w.s2], 'status': ['absent', 'present']})
     p = Session('parent@test.io')
     nav = p.get('/dashboard').text.split('class="sb-nav"')[1].split('</nav>')[0]
-    assert re.findall(r'<span>([^<]+)</span>', nav) == ['Overview', 'Child Performance', 'Grades', 'Schedule', 'Attendance', 'AI Assistant', 'Profile']
+    assert re.findall(r'<span>([^<]+)</span>', nav) == ['Overview', 'Child Performance', 'Schedule', 'AI Assistant', 'Profile']
     page = p.get('/academic/parent/%d?tab=attendance' % w.s1).text
+    # The Attendance and Grades tabs still work and keep Child Performance highlighted in the sidebar.
+    for tab_page in (page, p.get('/academic/parent/%d?tab=grades' % w.s1).text):
+        tab_nav = tab_page.split('class="sb-nav"')[1].split('</nav>')[0]
+        assert re.findall(r'class="sb-link active"[^>]*>.*?<span>([^<]+)</span>', tab_nav, re.S) == ['Child Performance']
     assert 'attendance-summary' in page and 'Schedule not set' in page and 'Retake required' not in page      # unscheduled legacy attendance: no absence figure, no alert
