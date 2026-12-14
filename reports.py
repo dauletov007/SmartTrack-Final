@@ -208,7 +208,8 @@ def report_info(report):
             (_('Generated'), report['generated'].strftime('%Y-%m-%d %H:%M')),
             (_('Grading policy'), _('Course grade = Pre-Final 60% + Final Exam 40% (score ÷ max × weight); provisional = '
                                     'weighted % of graded work; {scale}; Pass ≥50%; warning <60%', scale=grade_scale_text())),
-            (_('Absence'), _('Unexcused missed ÷ scheduled contact time × 100 (confirmed schedules); more than 30% = Retake required. Excused and unmarked classes excluded'))]
+            (_('Absence'), _('Unexcused missed ÷ scheduled contact time × 100 (confirmed schedules); more than 30% = Retake required. Excused and unmarked classes excluded')),
+            (_('Retake'), _('Recorded at semester close: absence above 30% or a final course grade below 50% (or both). The whole subject is repeated and no credits are earned for that attempt'))]
     return rows
 
 
@@ -233,9 +234,12 @@ def _sheet(ws, header, rows, widths):
 
 def absence_text(a, outcome=None):
     """'Absence 20% · 6 of 30 contact hours · Retake required' or why there is no figure."""
+    import absence
     text = '%s · %s' % (a['percent'], a['hours']) if a['state'] == 'calculated' else a['text']
-    if a['state'] == 'calculated' and a['retake']:
-        text += ' · ' + _('Retake required')
+    if outcome and outcome.get('recorded') and outcome.get('key') == 'retake':
+        text += ' · %s (%s)' % (_('Retake required'), _(absence.REASON_LABELS[outcome.get('reason') or 'absence']).lower())
+    elif a['state'] == 'calculated' and a['retake']:
+        text += ' · ' + a['retake_label']
     return text
 
 
@@ -264,7 +268,7 @@ def build_xlsx(report):
                          o['teacher_name'] or '', cr['graded'], cr['total'], _pct_cell(cr['average']),
                          {'final': _('Final'), 'provisional': _('Provisional')}.get(cr['state'], _('N/A')), cr['letter'] or '',
                          result_text(cr), cr['att']['present'], cr['att']['absent'], cr['att']['excused'],
-                         _pct_cell(cr['absence']['ratio']), cr['absence']['label'] if cr['absence']['state'] != 'calculated' else (_('Retake required') if cr['absence']['retake'] else _('Within 30% limit'))])
+                         _pct_cell(cr['absence']['ratio']), cr['absence']['label'] if cr['absence']['state'] != 'calculated' else (cr['absence']['retake_label'] if cr['absence']['retake'] else _('Within 30% limit'))])
         if not rec['courses']:
             rows.append([st['full_name'], st.get('email', ''), '', _('No courses in this period')] + [None] * 14)
     _sheet(ws, header, rows, [24, 28, 12, 26, 11, 14, 20, 8, 12, 13, 12, 8, 11, 9, 9, 9, 13, 20])

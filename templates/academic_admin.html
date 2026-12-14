@@ -20,7 +20,7 @@
     {% for label, n, href, ic in [(_('Teachers awaiting approval'), counts.pending_teachers, '/academic/teachers#pending', 'teacher'),
                                    (_('Students without a group'), counts.unassigned, '/admin/users?role=student', 'users'),
                                    (_('Group join requests'), counts.pending_requests, '/academic/groups?tab=requests', 'inbox'),
-                                   (_('Required retakes'), counts.retakes, '/academic/retakes', 'alert'),
+                                   (_('Retakes pending enrollment'), counts.retakes, '/academic/retakes?status=pending', 'alert'),
                                    (_('Courses without a schedule'), unscheduled|length, '/academic/schedule', 'clock')] %}
     <li><span class="dot-icon {{'accent' if n}}">{{ ui.icon(ic) }}</span><div class="grow"><div class="title">{{ label }}</div></div>
       <span class="badge {{'warn' if n else 'plain muted'}}">{{ n }}</span><a class="btn ghost sm" href="{{ href }}">{{ _('Open') }} {{ ui.icon('chevron') }}</a></li>

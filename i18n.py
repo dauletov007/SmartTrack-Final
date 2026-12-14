@@ -303,7 +303,7 @@ ACTION_LABELS = {
     'offering.created': 'Course created', 'offering.teacher_replaced': 'Teacher replaced',
     'offering.archived': 'Course archived', 'offering.restored': 'Course restored',
     'group.member_unchanged': 'Student already in the group',
-    'report.generated': 'Report generated', 'retake.enrolled': 'Retake enrollment',
+    'report.generated': 'Report generated', 'retake.enrolled': 'Retake enrollment', 'retake.reconciled': 'Retakes reconciled',
     'schedule.confirmed': 'Schedule confirmed', 'schedule.unconfirmed': 'Schedule unconfirmed',
     'schedule.slot_saved': 'Weekly class saved', 'schedule.slot_removed': 'Weekly class removed',
     'schedule.session_cancelled': 'Class cancelled', 'schedule.session_moved': 'Class moved',

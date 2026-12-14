@@ -21,7 +21,7 @@ Built with FastAPI, Jinja2 templates and PostgreSQL (psycopg 3). PDF and Excel r
 
 | Role | Sidebar | Main tasks |
 |---|---|---|
-| Admin | Overview · Courses · Groups · Semesters · Schedule · Retakes · Teachers · Assessments · Reports · Users · Activity log | Academic structure, timetables, semester open/close, retake placement, user and role management, reports |
+| Admin | Overview · Courses · Groups · Semesters · Schedule · Retakes · Teachers · Assessments · Reports · Users · Activity log | Academic structure, timetables, semester open/close, retake monitoring, user and role management, reports |
 | Teacher | Overview · My Courses · Schedule · Reports · Class Comparison · Profile | Assessments and grades for assigned courses, attendance for scheduled classes, reports, group comparison |
 | Student | Overview · My Courses · Schedule · Grades · Attendance · My Group · Profile | Own grades, GPA, absence, timetable, parent invitations |
 | Parent | Overview · Child Performance · Schedule · Profile | Read-only view of each linked child |
@@ -77,8 +77,12 @@ anything not checked is marked **Not performed**.
 - **Absence** = unexcused missed scheduled minutes ÷ all scheduled minutes of the semester × 100 (cancelled classes excluded).
   It is calculated only after an admin confirms the course schedule; before that the course shows "Schedule incomplete"
   (or "Schedule not set" with no classes).
-- **Retake required** when absence is **more than 30%** (exactly 30% is allowed). Students and parents see a red alert.
-  Closing the semester records the outcome; the admin then places the student in the same subject in the next semester under **Retakes**.
+- While the semester is open, absence **above 30%** shows **At risk of retake** (exactly 30% is allowed).
+- **Retake required** is recorded when the semester closes, if absence is **above 30%**, the **final** course grade is **below 50%**,
+  or both (exactly 30% and exactly 50% pass; a missing or provisional grade never counts as a fail). The whole subject is repeated
+  and that attempt earns no credits. **Retakes** is a read-only list with filters; the admin enrolls the student in a later offering
+  of the subject through **Courses → course → Students → Enroll student**, and the retake changes from **Pending** to **Enrolled**
+  automatically (withdrawing turns it back to Pending). See [docs/retakes.md](docs/retakes.md).
 
 ### Grades and GPA
 

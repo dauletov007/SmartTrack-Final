@@ -223,6 +223,8 @@ def offering_roster(c, offering_id):
     return c.execute('''SELECT u.id, u.email, u.full_name,
             (SELECT e.id FROM course_enrollments e WHERE e.offering_id=o.id AND e.student_id=u.id
                AND e.status='active') enrollment_id,
+            (SELECT e.source FROM course_enrollments e WHERE e.offering_id=o.id AND e.student_id=u.id
+               AND e.status='active') enrollment_source,
             (SELECT g.group_code FROM group_memberships m JOIN academic_groups g ON g.id=m.group_id
                WHERE m.student_id=u.id AND m.until_at IS NULL) home_group
         FROM course_offerings o JOIN users u ON u.role='student' AND NOT u.blocked
@@ -301,7 +303,7 @@ def course_record(offering, assessments, lessons):
                 total=len(items), average=result['percent'], lessons=lessons, att=counts, attendance=att,
                 low_attendance=False, retake_of=None,
                 absence=absence.finish({'state': 'not_set', 'total': 0, 'missed': 0, 'planned': None, 'ratio': None, 'retake': False}),
-                outcome={'key': 'in_progress', 'recorded': False, 'credits': None, 'credits_earned': False})
+                outcome={'key': 'in_progress', 'recorded': False, 'credits': None, 'credits_earned': False, 'reason': None})
 
 
 def build_record(c, sid, offerings, live=False):
@@ -333,9 +335,10 @@ def build_record(c, sid, offerings, live=False):
         # The single attendance warning is Retake required (more than 30 % absence). It replaces the old 80 % rule.
         cr['low_attendance'] = a['retake']
         r = recorded.get(oid)
-        cr['outcome'] = ({'key': r['outcome'], 'recorded': True, 'credits': r['credits'], 'credits_earned': r['credits_earned']}
+        cr['outcome'] = ({'key': r['outcome'], 'recorded': True, 'credits': r['credits'], 'credits_earned': r['credits_earned'],
+                          'reason': r.get('retake_reason') or ('absence' if r['outcome'] == 'retake' else None)}
                          if r else {'key': 'retake' if a['retake'] else 'in_progress', 'recorded': False,
-                                    'credits': None, 'credits_earned': False})
+                                    'credits': None, 'credits_earned': False, 'reason': 'absence' if a['retake'] else None})
         cr['retake_of'] = links.get(oid)
     return summarize(courses)
 
@@ -368,7 +371,8 @@ def summarize(courses):
             'weakest': list(reversed(ranked[-min(2, len(ranked) // 2):])) if len(ranked) >= 2 else [],
             'grade_alerts': [cr for cr in courses if cr['low_grade']],
             'attendance_alerts': [cr for cr in courses if cr['low_attendance']],
-            'retakes': [cr for cr in courses if cr['low_attendance']],
+            # Recorded retakes (absence and/or grade) plus open-semester absence above 30 % (at risk).
+            'retakes': [cr for cr in courses if cr['outcome']['key'] == 'retake'],
             'trend': trend}
 
 

@@ -166,9 +166,9 @@ KNOWLEDGE = [
                S('Choose the semester. Each subject shows present, absent and excused classes and the absence percentage.',
                  'Выберите семестр. По каждому предмету видно присутствия, пропуски, уважительные причины и процент пропусков.',
                  'Семестрді таңдаңыз. Әр пән бойынша қатысу, жіберілген сабақтар және пайыз көрсетіледі.'),
-               S('More than 30% unexcused absence in a subject means a retake of that subject.',
-                 'Более 30% пропусков без уважительной причины по предмету означает повторное прохождение предмета.',
-                 'Пән бойынша 30%-дан астам дәлелсіз жіберу пәнді қайта өтуді білдіреді.')]},
+               S('A subject must be repeated when, at semester close, unexcused absence is above 30% or the final course grade is below 50%.',
+                 'Предмет нужно пройти повторно, если на момент закрытия семестра пропуски без уважительной причины превышают 30% или итоговая оценка за курс ниже 50%.',
+                 'Семестр жабылғанда дәлелсіз жіберу 30%-дан асса немесе қорытынды баға 50%-дан төмен болса, пәнді қайта өту керек.')]},
     {'id': 'schedule', 'roles': ('student', 'teacher', 'parent'), 'link': 'schedule',
      'kw': ('schedule', 'timetable', 'class', 'lesson', 'week', 'расписан', 'занят', 'пара', 'недел', 'кесте', 'сабақ', 'апта'),
      'title': S('To see the weekly schedule:', 'Чтобы посмотреть расписание на неделю:', 'Апталық кестені көру үшін:'),
@@ -326,9 +326,12 @@ KNOWLEDGE = [
      'kw': ('retake', 'повтор', 'пересда', 'қайта өт'),
      'title': S('To handle retakes:', 'Чтобы обработать повторное прохождение:', 'Қайта өтуді өңдеу үшін:'),
      'steps': [menu('Retakes'),
-               S('Students above 30% absence when a semester closed are listed; enroll each in the same subject next semester.',
-                 'Здесь перечислены студенты с пропусками более 30% на момент закрытия семестра; зачислите их на тот же предмет в следующем семестре.',
-                 '30%-дан астам жіберген студенттерді келесі семестрдегі сол пәнге жазыңыз.')]},
+               S('The page lists students who exceeded 30% absence or got a final grade below 50% when a semester closed, with their status (Pending or Enrolled). It is read-only.',
+                 'На странице перечислены студенты, у которых на момент закрытия семестра пропуски превысили 30% или итоговая оценка ниже 50%, и их статус (Ожидает или Зачислен). Страница только для просмотра.',
+                 'Бетте семестр жабылғанда 30%-дан көп жіберген немесе қорытынды бағасы 50%-дан төмен студенттер және олардың мәртебесі көрсетіледі.'),
+               S('To enroll a student, open the subject\'s course in a later semester in {L:Courses}, go to Students and use Enroll student (students who owe a retake are marked). The status changes to Enrolled automatically.',
+                 'Чтобы зачислить студента, откройте курс этого предмета в следующем семестре в разделе {L:Courses}, перейдите во вкладку «Студенты» и нажмите «Зачислить студента» (студенты с долгом отмечены). Статус сменится на «Зачислен» автоматически.',
+                 'Студентті жазу үшін {L:Courses} бөлімінде келесі семестрдегі пән курсын ашып, Студенттер қойындысында студентті жазыңыз. Мәртебе автоматты түрде өзгереді.')]},
     {'id': 'activity', 'roles': ('admin',), 'link': 'admin_activity',
      'kw': ('activity', 'log', 'audit', 'журнал', 'действи', 'әрекет'),
      'title': S('To view the activity log:', 'Чтобы открыть журнал действий:', 'Әрекеттер журналын көру үшін:'),
@@ -432,6 +435,9 @@ def student_data(o):
                         'final_exam_points_of_40': _num(r.get('final')), 'grade_points': _num(r.get('points')),
                         'absence_percent': _num(cr['absence'].get('ratio')), 'absence_state': cr['absence']['state'],
                         'low_grade_below_60': cr['low_grade'], 'retake_required_absence_over_30': cr['low_attendance'],
+                        'retake_recorded_at_close': cr['outcome']['recorded'] and cr['outcome']['key'] == 'retake',
+                        'retake_final_grade_below_50': (cr['outcome']['recorded'] and cr['outcome']['key'] == 'retake'
+                                                        and cr['outcome'].get('reason') in ('grade', 'both')),
                         'outcome': cr['outcome']['key'],
                         'final_exam_percent_needed_to_pass': student_coach.exam_target(cr)})
     data = {'semester': o['perf_semester']['label'] if o.get('perf_semester') else None,
@@ -514,12 +520,18 @@ T = {
     'low': S('{name}: below 60% ({v})', '{name}: ниже 60% ({v})', '{name}: 60%-дан төмен ({v})'),
     'retake': S('{name}: absence {v} is above 30% — retake required', '{name}: пропуски {v} больше 30% — требуется повторное прохождение',
                 '{name}: жіберу {v} 30%-дан жоғары — қайта өту керек'),
+    'retake_risk': S('{name}: absence {v} is above 30% — at risk of retake (recorded when the semester closes)',
+                     '{name}: пропуски {v} больше 30% — риск повторного прохождения (фиксируется при закрытии семестра)',
+                     '{name}: жіберу {v} 30%-дан жоғары — қайта өту қаупі (семестр жабылғанда тіркеледі)'),
+    'retake_grade': S('{name}: final course grade {v} is below 50% — retake required',
+                      '{name}: итоговая оценка за курс {v} ниже 50% — требуется повторное прохождение',
+                      '{name}: қорытынды баға {v} 50%-дан төмен — қайта өту керек'),
     'no_risk': S('No academic warnings: no course is below 60% and no absence is above 30%.',
                  'Предупреждений нет: ни один курс не ниже 60%, пропуски нигде не превышают 30%.',
                  'Ескертулер жоқ: барлық курс 60%-дан жоғары, жіберу 30%-дан аспайды.'),
-    'no_retake': S('No retake required: absence is 30% or less in every course (highest: {v}). More than 30% absence would require a retake.',
-                   'Повторное прохождение не требуется: пропуски не превышают 30% ни в одном курсе (максимум: {v}). При пропусках более 30% курс нужно пройти повторно.',
-                   'Қайта өту қажет емес: барлық курста жіберу 30%-дан аспайды (ең жоғары: {v}). 30%-дан көп жіберсе, курсты қайта өту керек.'),
+    'no_retake': S('No retake required: absence is 30% or less in every course (highest: {v}) and no final course grade is below 50%. More than 30% absence or a final grade below 50% at semester close would require a retake.',
+                   'Повторное прохождение не требуется: пропуски не превышают 30% ни в одном курсе (максимум: {v}) и нет итоговых оценок ниже 50%. При пропусках более 30% или итоговой оценке ниже 50% на момент закрытия семестра курс нужно пройти повторно.',
+                   'Қайта өту қажет емес: барлық курста жіберу 30%-дан аспайды (ең жоғары: {v}) және 50%-дан төмен қорытынды баға жоқ.'),
     'low_head': S('Courses below 60%:', 'Курсы ниже 60%:', '60%-дан төмен курстар:'),
     'risk_head': S('Courses that need attention:', 'Курсы, требующие внимания:', 'Назар аударуды қажет ететін курстар:'),
     'perf_head': S('Academic performance{sem}:', 'Успеваемость{sem}:', 'Үлгерім{sem}:'),
@@ -582,6 +594,19 @@ def _data_links(intent, role):
 def _name(tag, names):
     return names.get(tag, tag)
 
+def _retake_items(d, names, lang):
+    """Retake lines of a student: recorded at close (absence and/or final grade below 50 %) or at risk while open."""
+    out = []
+    for c in d['courses']:
+        name = _name(c['course'], names)
+        if c.get('retake_final_grade_below_50'):
+            out.append(tr('retake_grade', lang, name=name, v=_pct(c['grade_percent'])))
+        if c['retake_required_absence_over_30']:
+            key = 'retake' if c.get('retake_recorded_at_close') else 'retake_risk'
+            out.append(tr(key, lang, name=name, v=_pct(c['absence_percent'])))
+    return out
+
+
 
 RETAKE_FOCUS = re.compile(r'(retake|attendance|absence|absent|пересда|повторн|посещаем|пропуск|қайта өт|қатыс|жіберу)', re.I)
 
@@ -598,8 +623,7 @@ def _data_text(intent, role, lang, d, names, text=''):
                       for c in d['courses']]
             return '\n'.join(lines)
         if intent == 'risk' and RETAKE_FOCUS.search(text_l):
-            items = [tr('retake', lang, name=_name(c['course'], names), v=_pct(c['absence_percent'])) for c in d['courses']
-                     if c['retake_required_absence_over_30']]
+            items = _retake_items(d, names, lang)
             lines = [tr('risk_head', lang), ''] + ['- ' + i for i in items] if items else [tr('no_retake', lang, v=_pct(max(
                 (c['absence_percent'] for c in d['courses'] if c['absence_percent'] is not None), default=None)))]
             low = [tr('low', lang, name=_name(c['course'], names), v=_pct(c['grade_percent'])) for c in d['courses'] if c['low_grade_below_60']]
@@ -608,8 +632,7 @@ def _data_text(intent, role, lang, d, names, text=''):
             return '\n'.join(lines)
         if intent == 'risk':
             items = [tr('low', lang, name=_name(c['course'], names), v=_pct(c['grade_percent'])) for c in d['courses'] if c['low_grade_below_60']]
-            items += [tr('retake', lang, name=_name(c['course'], names), v=_pct(c['absence_percent'])) for c in d['courses']
-                      if c['retake_required_absence_over_30']]
+            items += _retake_items(d, names, lang)
             return '\n'.join([tr('risk_head', lang), ''] + ['- ' + i for i in items]) if items else tr('no_risk', lang)
         sem = ' — %s' % d['semester'] if d['semester'] else ''
         lines = [tr('perf_head', lang, sem=sem), '',
