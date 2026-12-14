@@ -77,13 +77,18 @@ def test_week_navigation_stays_inside_the_semester(clean):
     s = Session('ada@test.io')
     first = s.get('/academic/my-schedule?week=%s' % START.isoformat()).text
     assert 'Week 1' in first and cards(first) == 1 and START.strftime('%d %b') in first
-    assert 'aria-disabled="true"><svg' in first                         # no previous week before the semester
-    nxt = re.search(r'href="([^"]*week=%s[^"]*)"' % (START + timedelta(days=7)).isoformat(), first)
-    assert nxt and 'Week 2' in s.get(nxt.group(1).replace('&amp;', '&')).text
-    # A week outside the semester falls back to the default week; Today returns to the current week.
+    # No week buttons: no Previous/Next/Today links and no link to another week; the badge is plain text.
+    for text in ('Previous week', 'Next week', 'aria-disabled'):
+        assert text not in first, text
+    assert 'week=%s' % (START + timedelta(days=7)).isoformat() not in first
+    assert 'week=%s' % (START - timedelta(days=7)).isoformat() not in first
+    assert re.search(r'<span class="badge plain">Week 1</span>', first)
+    # The mobile day links keep their week, so a week given in the address still opens.
+    assert 'Week 2' in s.get('/academic/my-schedule?week=%s' % (START + timedelta(days=7)).isoformat()).text
+    # A week outside the semester falls back to the current week; with no week given, the current week opens.
     out = s.get('/academic/my-schedule?week=1990-01-01').text
     assert 'Week %d' % ((THIS_WEEK - START).days // 7 + 1) in out
-    assert 'href="/academic/my-schedule?semester=%d">Today' % w.sem in first
+    assert 'Week %d' % ((THIS_WEEK - START).days // 7 + 1) in s.get('/academic/my-schedule').text
     # Mobile day list: the chosen day and its classes in time order.
     mobile = s.get('/academic/my-schedule?week=%s&day=%s' % (START.isoformat(), START.isoformat())).text.split('<div class="tt-mobile">')[1]
     assert 'aria-current="date"' in mobile and 'A-101' in mobile
@@ -223,9 +228,34 @@ def test_russian_labels(clean):
         s = Session(who)
         s.client.get('/lang/ru', headers={'referer': 'http://testserver/academic/my-schedule'})
         page = s.get('/academic/my-schedule?week=%s' % START.isoformat()).text
-        for text in ('Расписание', 'Семестр', 'Пн', 'Лекция', 'Предыдущая неделя', 'Следующая неделя', 'Неделя 1'):
+        for text in ('Расписание', 'Семестр', 'Пн', 'Лекция', 'Неделя 1'):
             assert text in page, (who, text)
+        assert 'Предыдущая неделя' not in page and 'Следующая неделя' not in page   # no week buttons
         assert 'A-101' in page and 'MATH101' in page                     # stored values unchanged
     en = Session('ada@test.io').get('/academic/my-schedule?week=%s' % START.isoformat()).text
-    for text in ('Schedule', 'Semester', 'Mon', 'Lecture', 'Previous week', 'Week 1'):
+    for text in ('Schedule', 'Semester', 'Mon', 'Lecture', 'Week 1'):
         assert text in en
+    assert 'Previous week' not in en
+
+
+def test_week_follows_almaty_time_and_turns_over_on_monday(clean, monkeypatch):
+    """The week shown, its dates and week number come from the Almaty calendar date, never from fixed values."""
+    from datetime import datetime as _dt
+    w = W()
+    ok(w.slot(w.math1, 0, '09:00', '10:30', 'A-101'))
+    s = Session('ada@test.io')
+    sunday = START + timedelta(days=6 - START.weekday() + 7)            # Sunday of week 2
+    def at(moment):
+        monkeypatch.setattr(sch, 'almaty_now', lambda: moment)
+        return s.get('/academic/my-schedule').text
+    # Sunday 23:30 in Almaty (18:30 UTC): still week 2.
+    late_sunday = at(_dt.combine(sunday, time(23, 30), sch.ALMATY))
+    monday2 = sch.monday_of(sunday)
+    assert 'Week 2' in late_sunday and monday2.strftime('%d %b') in late_sunday
+    # 00:10 on Monday in Almaty is still Sunday in UTC, but the timetable already shows week 3 and its dates.
+    early_monday = at(_dt.combine(sunday + timedelta(days=1), time(0, 10), sch.ALMATY))
+    monday3 = sunday + timedelta(days=1)
+    assert 'Week 3' in early_monday and 'Week 2' not in early_monday
+    head = early_monday.split('class="tt-scroll"')[1]
+    assert monday3.strftime('%d %b') in head and (monday3 + timedelta(days=5)).strftime('%d %b') in head
+    assert 'tt-day is-today' in head                                    # Monday's column is today's

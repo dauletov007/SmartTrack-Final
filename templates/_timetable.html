@@ -3,14 +3,8 @@
 {% macro link(base, params, extra) -%}{% set p = dict(params) %}{% for k, v in extra.items() %}{% set _ignored = p.update({k: v}) %}{% endfor %}{{ base }}?{% for k, v in p|dictsort if v %}{{ '&' if not loop.first }}{{ k|urlencode }}={{ v|string|urlencode }}{% endfor %}{%- endmacro %}
 
 {% macro nav(g, base, params) -%}
-<div class="tt-nav" role="group" aria-label="{{ _('Week') }}">
-  {% if g.prev %}<a class="btn sm" href="{{ link(base, params, {'week': g.prev.isoformat(), 'day': ''}) }}" aria-label="{{ _('Previous week') }}">{{ ui.icon('chevron-left') }}<span class="hide-sm">{{ _('Previous week') }}</span></a>
-  {% else %}<span class="btn sm" aria-disabled="true">{{ ui.icon('chevron-left') }}<span class="hide-sm">{{ _('Previous week') }}</span></span>{% endif %}
-  <a class="btn sm {{'primary' if not g.is_this_week}}" href="{{ link(base, params, {'week': '', 'day': ''}) }}">{{ _('Today') }}</a>
-  {% if g.next %}<a class="btn sm" href="{{ link(base, params, {'week': g.next.isoformat(), 'day': ''}) }}" aria-label="{{ _('Next week') }}"><span class="hide-sm">{{ _('Next week') }}</span>{{ ui.icon('chevron') }}</a>
-  {% else %}<span class="btn sm" aria-disabled="true"><span class="hide-sm">{{ _('Next week') }}</span>{{ ui.icon('chevron') }}</span>{% endif %}
-  <span class="tt-range"><strong>{{ g.week_start|ldate('%d %b') }} – {{ g.week_end|ldate('%d %b %Y') }}</strong>{% if g.week_no %}<span class="badge plain">{{ _('Week {n}', n=g.week_no) }}</span>{% endif %}</span>
-</div>
+{#- The week shown follows the calendar (Almaty time): no week buttons, the range and week number are plain text. #}
+<div class="tt-nav"><span class="tt-range"><strong>{{ g.week_start|ldate('%d %b') }} – {{ g.week_end|ldate('%d %b %Y') }}</strong>{% if g.week_no %}<span class="badge plain">{{ _('Week {n}', n=g.week_no) }}</span>{% endif %}</span></div>
 {%- endmacro %}
 
 {% macro card(x, role, compact=false) -%}

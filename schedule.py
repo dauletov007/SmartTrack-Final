@@ -17,7 +17,7 @@ Rules
 import i18n
 from i18n import gettext as _, ngettext as _n, pgettext as _c, N_
 import re
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from fastapi import HTTPException, Request
@@ -78,6 +78,14 @@ def week_date(start, weekday, week_no):
 
 def week_of(start, d):
     return (d - start).days // 7 + 1
+
+
+ALMATY = timezone(timedelta(hours=5))   # Asia/Almaty (UTC+5, no daylight saving)
+
+
+def almaty_now():
+    """Current local time in Almaty: the timetable's week, today's column and the ongoing class follow it."""
+    return datetime.now(ALMATY)
 
 
 def monday_of(d):
@@ -536,8 +544,9 @@ def parse_day(text):
 def week_grid(c, u, sem, week=None, student_id=None, group_id=0, teacher_id=0, day=None, today=None, now_time=None):
     """One week (Monday first) of the real dated classes of semester `sem` that the viewer may see, laid out for a
     time grid. Cancelled and moved classes appear where they actually are. Nothing is generated or stored here."""
-    today = today or date.today()
-    now_time = now_time or datetime.now().time()
+    now = almaty_now()
+    today = today or now.date()
+    now_time = now_time or now.time().replace(tzinfo=None)
     sem_end = sem['end_date'] or (sem['start_date'] + timedelta(days=7 * (sem.get('teaching_weeks') or 1)))
     in_sem = lambda m: m <= sem_end and m + timedelta(days=6) >= sem['start_date']
     start = monday_of(week) if week else default_week(sem, today)
@@ -585,8 +594,6 @@ def week_grid(c, u, sem, week=None, student_id=None, group_id=0, teacher_id=0, d
             'hours': [first + 60 * i for i in range(span // 60)], 'first': first, 'span': span, 'today': today,
             'day': chosen, 'day_items': next(d['items'] for d in days if d['date'] == chosen),
             'week_no': week_no if teaching and 1 <= week_no <= teaching else None,
-            'prev': start - timedelta(days=7) if in_sem(start - timedelta(days=7)) else None,
-            'next': start + timedelta(days=7) if in_sem(start + timedelta(days=7)) else None,
             'this_week': this_week, 'is_this_week': start == this_week}
 
 
